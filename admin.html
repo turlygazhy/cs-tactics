@@ -314,6 +314,7 @@ let sel = null;              // id in the editor
 let draft = null;            // editor copy of the selected row
 let dirty = false;
 let pick = null;             // 'land' | 'stand' | 'new'
+let group = null;            // ids of lineups landing in the chosen spot
 let started = false;
 
 async function loadAll() {
@@ -343,7 +344,7 @@ function renderMaps() {
     const n = rows.filter((r) => r.map === id).length;
     const b = el('button', '', MAPS[id].name + (n ? ' · ' + n : ''));
     b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === curMap));
-    b.addEventListener('click', () => { if (!confirmLeave()) return; curMap = id; closeEditor(); resetView(); renderAll(); });
+    b.addEventListener('click', () => { if (!confirmLeave()) return; curMap = id; group = null; closeEditor(); resetView(); renderAll(); });
     nav.appendChild(b);
   }
 }
@@ -356,7 +357,7 @@ function renderList() {
     const i = el('i'); i.style.background = KIND[k].col; b.appendChild(i);
     b.appendChild(document.createTextNode(many));
     b.appendChild(el('small', '', String(rows.filter((r) => r.map === curMap && r.kind === k).length)));
-    b.addEventListener('click', () => { kindF = k; renderAll(); });
+    b.addEventListener('click', () => { kindF = k; group = null; renderAll(); });
     kinds.appendChild(b);
   }
   const st = $('status'); st.textContent = '';
@@ -375,7 +376,7 @@ function renderList() {
   const vis = visibleRows().sort((a, b) => (a.site + a.name).localeCompare(b.site + b.name, 'ru'));
   for (const r of vis) {
     const b = el('button', 'item'); b.type = 'button';
-    b.setAttribute('aria-pressed', String(r.id === sel));
+    b.setAttribute('aria-pressed', String(r.id === sel || (!sel && !!group && group.has(r.id))));
     const d = el('span', 'dot'); d.style.background = KIND[r.kind].col; if (!r.published) d.style.opacity = '.45';
     b.appendChild(d);
     b.appendChild(el('span', 'name', r.name));
@@ -444,7 +445,7 @@ $('checkedToday').addEventListener('click', () => {
   const d = new Date(); const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   draft.checked_at = iso; $('eChecked').value = iso; setDirty(true);
 });
-$('back').addEventListener('click', () => { if (confirmLeave()) closeEditor(); renderList(); });
+$('back').addEventListener('click', () => { if (confirmLeave()) { group = null; closeEditor(); } renderList(); });
 $('setLand').addEventListener('click', () => setPick('land'));
 $('setStand').addEventListener('click', () => setPick('stand'));
 $('clearStand').addEventListener('click', () => { if (!draft) return; draft.stand_x = null; draft.stand_y = null; setDirty(true); renderEditor(); requestDraw(); });
@@ -615,6 +616,40 @@ function stamp(kind, x, y, alpha) {
   ctx.globalAlpha = 1;
 }
 const radius = (k) => (k === 'smoke' ? 38 : k === 'molly' ? 30 : 26);
+// Lineups of one grenade that land almost in the same place form one spot.
+function groupsOf(list) {
+  const out = [];
+  for (const r of list) {
+    let g = out.find((c) => c.kind === r.kind && Math.hypot(c.x - r.land_x, c.y - r.land_y) < radius(r.kind) * 0.9);
+    if (!g) { g = { x: r.land_x, y: r.land_y, kind: r.kind, items: [] }; out.push(g); }
+    g.items.push(r);
+    g.x = g.items.reduce((a, b) => a + b.land_x, 0) / g.items.length;
+    g.y = g.items.reduce((a, b) => a + b.land_y, 0) / g.items.length;
+  }
+  return out;
+}
+// A new landing point close to an existing spot snaps onto it, so they stay one spot.
+function snapLanding(x, y, kind, selfId) {
+  let best = null, bd = Infinity;
+  for (const r of rows) {
+    if (r.map !== curMap || r.kind !== kind || r.id === selfId) continue;
+    const d = Math.hypot(x - r.land_x, y - r.land_y);
+    if (d < radius(kind) * 0.9 && d < bd) { best = r; bd = d; }
+  }
+  return best ? { x: best.land_x, y: best.land_y, name: best.name } : null;
+}
+function standDot(x, y, strong, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.beginPath(); ctx.arc(x, y, strong ? 16 : 14, 0, 7); ctx.fillStyle = '#e3a53a'; ctx.fill();
+  ctx.strokeStyle = strong ? '#f4f1e8' : '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function throwLine(x1, y1, x2, y2, alpha) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+}
 function draw() {
   raf = 0; if (!size) return;
   const k = size / 1000 * view.z, H = mapH(), m = MAPS[curMap];
@@ -627,43 +662,78 @@ function draw() {
     if (m.lift) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = m.lift; ctx.drawImage(img, 0, 0, 1000, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
   }
   const focus = draft && draft.map === curMap ? draft : null;
-  for (const r of visibleRows()) if (!focus || r.id !== focus.id) stamp(r.kind, r.land_x, r.land_y, (r.published ? 1 : 0.45) * (focus ? 0.6 : 1));
-  if (!focus) return;
-  if (focus.stand_x != null) {
-    const x1 = focus.stand_x, y1 = focus.stand_y, x2 = focus.land_x, y2 = focus.land_y;
-    ctx.save(); ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  const groups = groupsOf(visibleRows().map((r) => (focus && r.id === focus.id ? focus : r)));
+  const g = group ? groups.find((c) => c.items.some((r) => group.has(r.id))) : focus ? groups.find((c) => c.items.some((r) => r.id === focus.id)) : null;
+  for (const c of groups) {
+    if (c === g) continue;
+    const pub = c.items.some((r) => r.published);
+    stamp(c.kind, c.x, c.y, (pub ? 1 : 0.45) * (g ? 0.6 : 1));
+    if (c.items.length > 1) {
+      ctx.globalAlpha = g ? 0.5 : 0.85;
+      ctx.beginPath(); ctx.arc(c.x, c.y, radius(c.kind) + 7, 0, 7); ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
   }
-  stamp(focus.kind, focus.land_x, focus.land_y, 1);
-  ctx.save(); ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.arc(focus.land_x, focus.land_y, radius(focus.kind) + 9, 0, 7);
+  if (!g) return;
+  for (const r of g.items) if (r.stand_x != null) throwLine(r.stand_x, r.stand_y, r.land_x, r.land_y, !focus || r.id === focus.id ? 1 : 0.4);
+  for (const r of g.items) if (!focus || r.id !== focus.id) stamp(r.kind, r.land_x, r.land_y, r.published ? 1 : 0.5);
+  if (focus) stamp(focus.kind, focus.land_x, focus.land_y, 1);
+  const cx = focus ? focus.land_x : g.x, cy = focus ? focus.land_y : g.y;
+  ctx.save(); ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.arc(cx, cy, radius(g.kind) + 9, 0, 7);
   ctx.strokeStyle = '#e3a53a'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
-  if (focus.stand_x != null) {
-    ctx.beginPath(); ctx.arc(focus.stand_x, focus.stand_y, 14, 0, 7); ctx.fillStyle = '#e3a53a'; ctx.fill();
-    ctx.strokeStyle = '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.beginPath(); ctx.arc(focus.stand_x, focus.stand_y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
-  }
+  for (const r of g.items) if (r.stand_x != null && (!focus || r.id !== focus.id)) standDot(r.stand_x, r.stand_y, false, focus ? 0.6 : 1);
+  if (focus && focus.stand_x != null) standDot(focus.stand_x, focus.stand_y, true, 1);
 }
 
 async function onTap(p) {
   const x = Math.round(p[0] * 10) / 10, y = Math.round(p[1] * 10) / 10;
-  if (pick === 'land' && draft) { draft.land_x = x; draft.land_y = y; setDirty(true); setPick(null); renderEditor(); return; }
+  if (pick === 'land' && draft) {
+    const sn = snapLanding(x, y, draft.kind, draft.id);
+    draft.land_x = sn ? sn.x : x; draft.land_y = sn ? sn.y : y;
+    if (sn) toast('Совместил с местом «' + sn.name + '»: теперь это одно место с разными точками броска.');
+    setDirty(true); setPick(null); renderEditor(); return;
+  }
   if (pick === 'stand' && draft) { draft.stand_x = x; draft.stand_y = y; setDirty(true); setPick(null); renderEditor(); return; }
   if (pick === 'new') {
     setPick(null);
     const n = rows.filter((r) => r.map === curMap && r.kind === kindF).length + 1;
-    const { data, error } = await sb.from('lineups').insert({ map: curMap, kind: kindF, name: KIND[kindF].one + ' ' + n, land_x: x, land_y: y, site: 'A', side: 'T' }).select().single();
+    const sn = snapLanding(x, y, kindF, null);
+    const twin = sn && rows.find((r) => r.map === curMap && r.kind === kindF && r.land_x === sn.x && r.land_y === sn.y);
+    const { data, error } = await sb.from('lineups').insert({
+      map: curMap, kind: kindF, name: sn ? sn.name : KIND[kindF].one + ' ' + n,
+      land_x: sn ? sn.x : x, land_y: sn ? sn.y : y,
+      site: twin ? twin.site : 'A', side: twin ? twin.side : 'T'
+    }).select().single();
     if (error) { toast('Не создалась: ' + error.message); return; }
     rows.push(data); if (statusF === 'pub' || statusF === 'bad') statusF = 'all';
     renderAll(); openEditor(data.id);
     setPick('stand');
-    toast('Черновик создан. Теперь нажми, где стоять, или «Отмена», если не нужно.');
+    toast(sn ? 'Совместил с местом «' + sn.name + '». Теперь нажми, откуда кидать.' : 'Черновик создан. Теперь нажми, где стоять, или «Отмена», если не нужно.');
     return;
   }
   const kk = size / 1000 * view.z, pad = 12 / kk;
-  let best = null, bd = Infinity;
-  for (const r of visibleRows()) { const d = Math.hypot(x - r.land_x, y - r.land_y); if (d < radius(r.kind) + pad && d < bd) { best = r; bd = d; } }
-  if (best) openEditor(best.id);
+  const groups = groupsOf(visibleRows());
+  const g = group ? groups.find((c) => c.items.some((r) => group.has(r.id))) : sel ? groups.find((c) => c.items.some((r) => r.id === sel)) : null;
+  if (g) {   // throw points of the chosen spot first
+    let best = null, bd = Infinity;
+    for (const r of g.items) {
+      if (r.stand_x == null || r.id === sel) continue;
+      const d = Math.hypot(x - r.stand_x, y - r.stand_y);
+      if (d < 16 + pad && d < bd) { best = r; bd = d; }
+    }
+    if (best) { group = new Set(g.items.map((r) => r.id)); openEditor(best.id); return; }
+  }
+  let hit = null, hd = Infinity;
+  for (const c of groups) { const d = Math.hypot(x - c.x, y - c.y); if (d < radius(c.kind) + pad && d < hd) { hit = c; hd = d; } }
+  if (!hit) { if (group && !sel) { group = null; renderList(); requestDraw(); } return; }
+  if (hit.items.length === 1) { group = null; openEditor(hit.items[0].id); return; }
+  if (hit === g && sel) return;
+  if (sel && !confirmLeave()) return;
+  if (sel) closeEditor();
+  group = new Set(hit.items.map((r) => r.id));
+  renderList(); requestDraw();
+  const n = hit.items.length, word = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'раскидки' : 'раскидок';
+  toast('Сюда падают ' + n + ' ' + word + ' (' + hit.items.map((r) => r.name).join(', ') + '). Нажми на оранжевую точку, откуда кидать, или выбери в списке.');
 }
 
 const fingers = new Map();

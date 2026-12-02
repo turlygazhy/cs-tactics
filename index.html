@@ -270,6 +270,8 @@ button:focus-visible, a:focus-visible, label:focus-within {
 }
 .seg button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.grouphead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--t-side); }
+.btn.small { padding: 6px 10px; font-size: 13px; }
 .chip {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 7px 11px; border-radius: 999px;
@@ -867,7 +869,7 @@ function applyRemoteState(d) {
 }
 
 function onState(before) {
-  if (before !== S.map) { cur = null; selLine = null; closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
+  if (before !== S.map) { cur = null; selLine = null; selGroup = null; closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
   loadBg();
   renderMaps();
   renderPlays();
@@ -1419,6 +1421,7 @@ const THROW_TEXT = {
 
 let catalog = [], catState = 'idle', catAt = 0;
 let selLine = null, shotIdx = 0;
+let selGroup = null;     // ids of the lineups that land in the chosen spot
 
 const num = (v) => (Number.isFinite(+v) && v !== null ? +v : null);
 function sanitizeCat(r) {
@@ -1455,6 +1458,7 @@ async function loadCatalog(force) {
     catState = 'error';
   }
   if (selLine && !lineById(selLine)) { selLine = null; closeSheet(); }
+  if (selGroup) { for (const id of [...selGroup]) if (!lineById(id)) selGroup.delete(id); if (!selGroup.size) selGroup = null; }
   if (mode === 'nades') renderPlays();
   if (!$('nadeVeil').hidden) renderSheet();
   invalidate();
@@ -1488,53 +1492,120 @@ async function reportBroken(id) {
 
 /* ---------- map ---------- */
 
+// Lineups of one grenade that land almost in the same place become one spot on the map;
+// choosing the spot shows every place it is thrown from.
+const RAD = (k) => (k === 'smoke' ? 38 : k === 'molly' ? 30 : 26);
+function groupsOf(m, k) {
+  const out = [];
+  for (const q of lineupsOf(m, k)) {
+    const near = RAD(q.k) * 0.9;
+    let g = out.find((c) => Math.hypot(c.x - q.t[0], c.y - q.t[1]) < near);
+    if (!g) { g = { x: q.t[0], y: q.t[1], k: q.k, items: [] }; out.push(g); }
+    g.items.push(q);
+    g.x = g.items.reduce((a, b) => a + b.t[0], 0) / g.items.length;
+    g.y = g.items.reduce((a, b) => a + b.t[1], 0) / g.items.length;
+  }
+  return out;
+}
+function currentGroup(groups) {
+  if (!selGroup) return null;
+  return (groups || groupsOf(S.map, nadeType)).find((c) => c.items.some((q) => selGroup.has(q.id))) || null;
+}
+const ruCount = (n, one, few, many) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
+
+function drawThrowLine(from, to, r, strong) {
+  const [x1, y1] = from, [x2, y2] = to;
+  ctx.save();
+  ctx.globalAlpha = strong ? 1 : 0.55;
+  ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke();
+  ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.setLineDash([]);
+  const d = Math.hypot(x2 - x1, y2 - y1) || 1;
+  arrowHead(x1, y1, x2 - (x2 - x1) / d * (r + 4), y2 - (y2 - y1) / d * (r + 4), 22);
+  ctx.fillStyle = '#f4f1e8'; ctx.fill();
+  ctx.restore();
+}
+function drawStand(x, y, strong, s) {
+  const r = Math.max(strong ? 16 : 14, (strong ? 10 : 8.5) / s);   // stays big enough for a finger on a phone
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+  ctx.fillStyle = '#e3a53a'; ctx.fill();
+  ctx.strokeStyle = strong ? '#f4f1e8' : '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
+}
 function drawLineups(s) {
-  const list = lineupsOf(S.map, nadeType);
-  const sel = selLine && list.find((q) => q.id === selLine);
-  ctx.globalAlpha = sel ? 0.55 : 1;
-  for (const q of list) if (q !== sel) stamp(q.k, q.t[0], q.t[1], 5, s);
+  const groups = groupsOf(S.map, nadeType);
+  const g = currentGroup(groups);
+  ctx.globalAlpha = g ? 0.45 : 1;
+  for (const c of groups) {
+    if (c === g) continue;
+    stamp(c.k, c.x, c.y, 5, s);
+    if (c.items.length > 1) {    // several ways to land here: a second ring
+      ctx.beginPath(); ctx.arc(c.x, c.y, RAD(c.k) + 7, 0, 7);
+      ctx.strokeStyle = 'rgba(244,241,232,.75)'; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+  }
   ctx.globalAlpha = 1;
-  if (!sel) return;
-  if (sel.f) {
-    const [x1, y1] = sel.f, [x2, y2] = sel.t;
-    ctx.save();
-    ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke();
-    ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.restore();
-    const r = sel.k === 'smoke' ? 38 : sel.k === 'molly' ? 30 : 24;
-    const d = Math.hypot(x2 - x1, y2 - y1) || 1;
-    arrowHead(x1, y1, x2 - (x2 - x1) / d * (r + 4), y2 - (y2 - y1) / d * (r + 4), 22);
-    ctx.fillStyle = '#f4f1e8'; ctx.fill();
-  }
-  stamp(sel.k, sel.t[0], sel.t[1], 5, s);
-  const rr = (sel.k === 'smoke' ? 38 : sel.k === 'molly' ? 30 : 26) + 9;
+  if (!g) return;
+  const r = RAD(g.k);
+  for (const q of g.items) if (q.f) drawThrowLine(q.f, [g.x, g.y], r, !selLine || q.id === selLine);
+  stamp(g.k, g.x, g.y, 5, s);
   ctx.save(); ctx.setLineDash([6, 6]);
-  ctx.beginPath(); ctx.arc(sel.t[0], sel.t[1], rr, 0, 7);
+  ctx.beginPath(); ctx.arc(g.x, g.y, r + 9, 0, 7);
   ctx.strokeStyle = '#e3a53a'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
-  if (sel.f) {
-    const [x, y] = sel.f;
-    ctx.beginPath(); ctx.arc(x, y, 14, 0, 7); ctx.fillStyle = '#e3a53a'; ctx.fill();
-    ctx.strokeStyle = '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
+  for (const q of g.items) if (q.f && q.id !== selLine) drawStand(q.f[0], q.f[1], false, s);
+  const one = selLine && g.items.find((q) => q.id === selLine);
+  if (one && one.f) drawStand(one.f[0], one.f[1], true, s);
+}
+
+function selectGroup(c) {
+  selGroup = new Set(c.items.map((q) => q.id));
+  selLine = null;
+  const stands = c.items.filter((q) => q.f);
+  if (!stands.length && c.items.length === 1) { openLine(c.items[0].id); return; }
+  renderPlays(); invalidate();
+  if (stands.length) {
+    toast((c.items.length > 1 ? 'Сюда падают ' + ruCount(c.items.length, 'раскидка', 'раскидки', 'раскидок') + '. ' : '')
+      + 'Нажми на оранжевую точку, откуда кидать.');
+  } else {
+    toast('Точки, откуда кидать, не отмечены. Выбери раскидку в списке.');
   }
+}
+function clearGroup() {
+  if (!selGroup && !selLine) return;
+  selGroup = null; selLine = null;
+  renderPlays(); invalidate();
 }
 function onMapTap(p) {
   const k = size / 1000 * view.z, pad = 14 / k;
-  let best = null, bd = Infinity;
-  for (const q of lineupsOf(S.map, nadeType)) {
-    const r = q.k === 'smoke' ? 38 : q.k === 'molly' ? 30 : 26;
-    const d = Math.hypot(p[0] - q.t[0], p[1] - q.t[1]);
-    if (d < r + pad && d < bd) { best = q; bd = d; }
+  const groups = groupsOf(S.map, nadeType);
+  const g = currentGroup(groups);
+  if (g) {    // the stand points of the chosen spot come first
+    let best = null, bd = Infinity;
+    for (const q of g.items) {
+      if (!q.f) continue;
+      const d = Math.hypot(p[0] - q.f[0], p[1] - q.f[1]);
+      if (d < Math.max(16, 10 / k) + pad && d < bd) { best = q; bd = d; }
+    }
+    if (best) { openLine(best.id); return; }
   }
-  if (best) openLine(best.id);
-  else if (selLine) { selLine = null; renderPlays(); invalidate(); }
+  let hit = null, hd = Infinity;
+  for (const c of groups) {
+    const d = Math.hypot(p[0] - c.x, p[1] - c.y);
+    if (d < RAD(c.k) + pad && d < hd) { hit = c; hd = d; }
+  }
+  if (hit) {
+    if (hit === g && hit.items.length === 1) { openLine(hit.items[0].id); return; }
+    if (hit !== g) selectGroup(hit);
+    return;
+  }
+  clearGroup();
 }
 
 function setMode(m) {
   if (mode === m) return;
-  mode = m; selLine = null;
+  mode = m; selLine = null; selGroup = null;
   if (cur) { cur = null; emitCancel(); }
   $('tools').classList.toggle('nades', m === 'nades');
   $('hint').textContent = m === 'nades'
@@ -1547,6 +1618,11 @@ function setMode(m) {
 /* ---------- the lineup card ---------- */
 
 function openLine(id) {
+  const q = lineById(id);
+  if (q) {
+    const c = groupsOf(S.map, q.k).find((x) => x.items.some((y) => y.id === id));
+    selGroup = new Set(c ? c.items.map((y) => y.id) : [id]);
+  }
   selLine = id; shotIdx = 0;
   renderPlays(); renderSheet(); invalidate();
   $('nadeVeil').hidden = false;
@@ -1681,11 +1757,21 @@ function renderNades(box) {
     b.appendChild(i);
     b.appendChild(document.createTextNode(many));
     b.appendChild(el('small', '', String(lineupsOf(S.map, k).length)));
-    b.addEventListener('click', () => { nadeType = k; selLine = null; renderPlays(); invalidate(); });
+    b.addEventListener('click', () => { nadeType = k; selLine = null; selGroup = null; renderPlays(); invalidate(); });
     chips.appendChild(b);
   }
   box.appendChild(chips);
-  const list = lineupsOf(S.map, nadeType).sort((a, b) => (a.site + a.n).localeCompare(b.site + b.n, 'ru'));
+  const g = currentGroup();
+  if (g && g.items.length) {
+    const head = el('div', 'grouphead');
+    head.appendChild(el('span', '', 'Выбранное место: ' + ruCount(g.items.length, 'вариант', 'варианта', 'вариантов')));
+    const all = el('button', 'btn ghost small', 'Показать все');
+    all.type = 'button';
+    all.addEventListener('click', clearGroup);
+    head.appendChild(all);
+    box.appendChild(head);
+  }
+  const list = (g ? g.items.slice() : lineupsOf(S.map, nadeType)).sort((a, b) => (a.site + a.n).localeCompare(b.site + b.n, 'ru'));
   for (const q of list) {
     const b = el('button', 'play');
     b.type = 'button';
@@ -1702,7 +1788,9 @@ function renderNades(box) {
       : catState === 'error' && !catalog.length ? 'Не удалось загрузить раскидки. Проверь интернет.'
       : NADE[nadeType].many + ' для этой карты скоро появятся.'));
   } else {
-    box.appendChild(el('p', 'note', 'Нажми на точку на карте или в списке, чтобы открыть картинку.'));
+    box.appendChild(el('p', 'note', g
+      ? 'Нажми на оранжевую точку на карте, откуда кидать, или выбери вариант в списке.'
+      : 'Нажми на место на карте, куда падает граната: появятся точки, откуда её кидать. Двойное кольцо: туда ведёт несколько раскидок.'));
   }
   if (catState === 'error' && catalog.length) box.appendChild(el('p', 'note', 'Нет связи: показаны сохранённые раскидки.'));
 }
