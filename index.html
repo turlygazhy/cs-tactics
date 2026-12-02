@@ -328,7 +328,9 @@ button:focus-visible, a:focus-visible, label:focus-within {
 .sheet .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .sheet .acts .btn { padding: 8px 12px; font-size: 13.5px; }
 .btn.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
-.sheet .meta { margin: 0; font-size: 13px; color: var(--muted); }
+.sheet .meta { margin: 0; font-size: 14px; color: var(--text); display: grid; gap: 4px; }
+.sheet .meta b { color: var(--muted); font-weight: 500; }
+.sheet .meta .mline { overflow-wrap: anywhere; }
 .lightbox { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,6,.96); display: grid; place-items: center; padding: 10px; cursor: zoom-out; }
 .lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .steps { margin: 0; padding: 2px 0 4px 22px; display: grid; gap: 6px; font-size: 14px; }
@@ -400,11 +402,6 @@ button:focus-visible, a:focus-visible, label:focus-within {
         </div>
       </div>
 
-      <div class="place-bar" id="placeBar" hidden>
-        <p id="placeText"></p>
-        <button class="btn ghost" type="button" id="placeSkip" hidden>Пропустить</button>
-        <button class="btn ghost" type="button" id="placeCancel">Отмена</button>
-      </div>
       <p class="readonly-note" id="roNote" hidden>У тебя доступ только на просмотр. Рисовать могут владелец доски и те, кого он пригласил с правом изменять.</p>
 
       <div class="tools" id="tools">
@@ -442,7 +439,7 @@ button:focus-visible, a:focus-visible, label:focus-within {
       <span id="shotPos"></span>
       <button type="button" id="shotNext" aria-label="Следующая картинка">›</button>
     </div>
-    <p class="meta" id="nadeMeta"></p>
+    <div class="meta" id="nadeMeta"></div>
     <div class="acts" id="nadeActs"></div>
   </div>
 </div>
@@ -870,7 +867,7 @@ function applyRemoteState(d) {
 }
 
 function onState(before) {
-  if (before !== S.map) { cur = null; selLine = null; placing = null; renderPlace(); closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
+  if (before !== S.map) { cur = null; selLine = null; closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
   loadBg();
   renderMaps();
   renderPlays();
@@ -926,7 +923,6 @@ function startDb(d) {
     if (!snap.metadata.fromCache) markLive();
   }, syncError);
   subscribeStrokes();
-  subscribeLineups();
   // anything sketched before the store answered goes to the team now
   for (const m of MAP_IDS) {
     const mine = locals[m];
@@ -1011,7 +1007,6 @@ function setReadOnly(v) {
   $('tools').hidden = v;
   stage.classList.toggle('readonly', v);
   renderMaps(); renderPlays(); invalidate();
-  if (!$('nadeVeil').hidden) renderSheet();
 }
 
 /* ================= images ================= */
@@ -1404,8 +1399,12 @@ function zoomStep(f) {
 }
 $('zoomReset').addEventListener('click', resetView);
 
-/* ================= lineups (раскидки) ================= */
+/* ================= lineups catalog (раскидки) ================= */
+// The catalog is curated in admin.html and kept in Supabase. Players read what is published
+// and can mark a lineup as broken; they cannot add or change anything.
 
+const CAT_URL = 'https://rgnltduxzlppduxaptyv.supabase.co';
+const CAT_KEY = 'sb_publishable_f3ImaoJWR0zNwkOxO5PPEQ_DJckZvH4';   // public key: the database rules decide what it may do
 const NADES = [
   ['smoke', 'Смоки', 'Смок', '#d6dce0'],
   ['molly', 'Молотовы', 'Молотов', '#f2884a'],
@@ -1413,138 +1412,115 @@ const NADES = [
   ['he', 'HE', 'HE', '#94e27a']
 ];
 const NADE = Object.fromEntries(NADES.map((n) => [n[0], { many: n[1], one: n[2], col: n[3] }]));
-// Starting spots: the grenades already used in the ready-made plays, named by where they land.
-const SEED_NAMES = {
-  'mir-a': ['CT', 'Jungle', 'Stairs', 'Над A'], 'mir-b': ['Window', 'Connector', 'Market', 'Над B'],
-  'd2-b': ['B Doors', 'Window у B', 'Задний угол B', 'Над B'], 'd2-a': ['CT у A', 'Xbox', 'Над A с Long', 'Над A с Short'],
-  'inf-b': ['Car', 'CT у B', 'Coffins', 'Над B'], 'inf-a': ['Library', 'Arch', 'Pit', 'Над A'],
-  'anc-a': ['Проход CT к A', 'Второй проход CT к A', 'Mid', 'Над A'], 'anc-b': ['Проход CT к B', 'Второй проход CT к B', 'Над B'],
-  'anu-a': ['Проход CT к A', 'Второй проход к A', 'Над A'], 'anu-b': ['Проход CT к B', 'Второй проход к B', 'Над B'],
-  'cache-a': ['Проход CT к A', 'Верх A', 'Над A'], 'cache-b': ['Проход CT к B', 'Проход к B из Mid', 'Над B'],
-  'nuke-a': ['Main', 'Внутри A', 'Над A'], 'nuke-b': ['B со стороны CT', 'Над B']
+const THROW_TEXT = {
+  normal: 'Обычный бросок (ЛКМ)', jump: 'С прыжком (jumpthrow)', run_jump: 'Бег + прыжок',
+  walk: 'На шаге (Shift)', right: 'Под себя (ПКМ)', both: 'Средний (ЛКМ + ПКМ)'
 };
-const SEEDS = [];
-for (const m of MAP_IDS) {
-  for (const t of MAPS[m].tactics) {
-    (t.util || []).forEach((u, i) => {
-      if (!NADE[u[0]]) return;
-      const near = SEEDS.some((q) => q.m === m && q.k === u[0] && Math.hypot(q.t[0] - u[1], q.t[1] - u[2]) < 30);
-      if (near) return;
-      const names = SEED_NAMES[t.id] || [];
-      SEEDS.push({ id: 'seed-' + t.id + '-' + i, m, k: u[0], t: [u[1], u[2]], f: null, n: names[i] || NADE[u[0]].one, img: [], seed: true });
-    });
+
+let catalog = [], catState = 'idle', catAt = 0;
+let selLine = null, shotIdx = 0;
+
+const num = (v) => (Number.isFinite(+v) && v !== null ? +v : null);
+function sanitizeCat(r) {
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !MAPS[r.map] || !NADE[r.kind]) return null;
+  const tx = num(r.land_x), ty = num(r.land_y);
+  if (tx === null || ty === null) return null;
+  const fx = num(r.stand_x), fy = num(r.stand_y);
+  const imgs = Array.isArray(r.images) ? r.images.filter((p) => typeof p === 'string' && /^[\w./-]{3,200}$/.test(p) && !p.includes('..')).slice(0, 12) : [];
+  const video = typeof r.video_url === 'string' && /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(r.video_url) ? r.video_url : null;
+  return {
+    id: r.id, m: r.map, k: r.kind, t: [tx, ty], f: fx !== null && fy !== null ? [fx, fy] : null,
+    n: String(r.name || NADE[r.kind].one).slice(0, 80), site: String(r.site || ''), side: r.side === 'CT' ? 'CT' : 'T',
+    throw: THROW_TEXT[r.throw_type] || THROW_TEXT.normal, note: typeof r.note === 'string' ? r.note.slice(0, 500) : '',
+    video, img: imgs, checked: typeof r.checked_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.checked_at) ? r.checked_at : null
+  };
+}
+function setCatalog(list) { catalog = list.map(sanitizeCat).filter(Boolean); }
+try { const c = JSON.parse(localStorage.getItem('cst-catalog') || 'null'); if (c && Array.isArray(c.rows)) setCatalog(c.rows); } catch (e) {}
+
+async function loadCatalog(force) {
+  if (catState === 'loading' || (!force && Date.now() - catAt < 60000 && catState === 'ok')) return;
+  catState = 'loading';
+  if (mode === 'nades') renderPlays();
+  try {
+    const cols = 'id,map,site,side,kind,name,land_x,land_y,stand_x,stand_y,throw_type,note,video_url,images,checked_at';
+    const res = await fetch(CAT_URL + '/rest/v1/lineups?select=' + cols + '&published=eq.true&order=name.asc&limit=2000',
+      { headers: { apikey: CAT_KEY, Accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    setCatalog(Array.isArray(rows) ? rows : []);
+    catState = 'ok'; catAt = Date.now();
+    try { localStorage.setItem('cst-catalog', JSON.stringify({ at: catAt, rows })); } catch (e) {}
+  } catch (e) {
+    catState = 'error';
   }
-}
-
-const lineDocs = new Map();   // id -> record from the shared store (or this device, without a store)
-let selLine = null, placing = null, shotIdx = 0;
-
-function sanitizeLine(id, d) {
-  if (!d || typeof d !== 'object' || !/^[A-Za-z0-9-]{6,60}$/.test(String(id))) return null;
-  if (d.del === 1 || d.del === true) return { id: String(id), del: true, m: MAPS[d.m] ? d.m : null };
-  if (!MAPS[d.m] || !NADE[d.k]) return null;
-  const pt = (v) => (Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)
-    ? [Math.max(0, Math.min(1000, +v[0])), Math.max(0, Math.min(1000, +v[1]))] : null);
-  const t = pt(d.t);
-  if (!t) return null;
-  const img = Array.isArray(d.img) ? d.img.filter((x) => typeof x === 'string' && ASSET_ID.test(x)).slice(0, 8) : [];
-  const n = typeof d.n === 'string' ? d.n.slice(0, 60) : '';
-  return { id: String(id), m: d.m, k: d.k, t, f: pt(d.f), n: n || NADE[d.k].one, img, seed: String(id).startsWith('seed-') };
-}
-
-function lineupsOf(m, k) {
-  const out = new Map();
-  for (const q of SEEDS) if (q.m === m) out.set(q.id, q);
-  for (const d of lineDocs.values()) {
-    if (d.del) { out.delete(d.id); continue; }
-    if (d.m === m) out.set(d.id, d);
-  }
-  const list = [...out.values()];
-  return k ? list.filter((q) => q.k === k) : list;
-}
-function lineById(id) { return lineupsOf(S.map).find((q) => q.id === id) || null; }
-
-let unsubLines = null;
-function subscribeLineups() {
-  if (!db || unsubLines) return;
-  unsubLines = db.collection('lineups').onSnapshot((snap) => {
-    lineDocs.clear();
-    for (const doc of snap.docs) {
-      const r = sanitizeLine(doc.id, doc.data());
-      if (r) lineDocs.set(r.id, r);
-    }
-    refreshLines();
-  }, () => {});
-}
-function refreshLines() {
   if (selLine && !lineById(selLine)) { selLine = null; closeSheet(); }
   if (mode === 'nades') renderPlays();
   if (!$('nadeVeil').hidden) renderSheet();
   invalidate();
 }
+const imgUrlOf = (path) => CAT_URL + '/storage/v1/object/public/lineups/' + path.split('/').map(encodeURIComponent).join('/');
+function lineupsOf(m, k) { return catalog.filter((q) => q.m === m && (!k || q.k === k)); }
+function lineById(id) { return catalog.find((q) => q.id === id) || null; }
 
-function saveLine(r) {
-  const body = { m: r.m, k: r.k, t: r.t, f: r.f || null, n: r.n, img: r.img || [], ts: Date.now() };
-  if (uid) body.by = uid;
-  const rec = sanitizeLine(r.id, body);
-  if (!rec) return Promise.resolve();
-  lineDocs.set(r.id, rec);    // show it right away; the store confirms in a moment
-  refreshLines();
-  if (!db) return Promise.resolve();
-  return db.collection('lineups').doc(r.id).set(body).catch(writeFailed);
+/* ---------- «Не работает» ---------- */
+
+function clientId() {
+  try {
+    let id = localStorage.getItem('cst-client');
+    if (!id) { id = newId() + newId(); localStorage.setItem('cst-client', id); }
+    return id.slice(0, 40);
+  } catch (e) { return (newId() + newId()).slice(0, 40); }
 }
-function removeLine(r) {
-  for (const id of r.img || []) if (assets && assets.delete) assets.delete(id).catch(() => {});
-  if (r.seed) {   // a starting spot stays hidden for everyone
-    if (!db) { lineDocs.set(r.id, { id: r.id, del: true, m: r.m }); refreshLines(); return; }
-    lineDocs.set(r.id, { id: r.id, del: true, m: r.m }); refreshLines();
-    db.collection('lineups').doc(r.id).set({ del: 1, m: r.m, ts: Date.now() }).catch(writeFailed);
-    return;
-  }
-  lineDocs.delete(r.id); refreshLines();
-  if (db) db.collection('lineups').doc(r.id).delete().catch(writeFailed);
+function reportedSet() { try { return new Set(JSON.parse(localStorage.getItem('cst-reported') || '[]')); } catch (e) { return new Set(); } }
+async function reportBroken(id) {
+  const res = await fetch(CAT_URL + '/rest/v1/reports', {
+    method: 'POST',
+    headers: { apikey: CAT_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ lineup_id: id, client_id: clientId() })
+  }).catch(() => null);
+  if (!res || (!res.ok && res.status !== 409)) { toast('Не отправилось. Проверь интернет и попробуй ещё раз.'); return; }
+  const set = reportedSet(); set.add(id);
+  try { localStorage.setItem('cst-reported', JSON.stringify([...set].slice(-500))); } catch (e) {}
+  toast('Спасибо! Автор проверит эту раскидку.');
+  renderSheet();
 }
+
+/* ---------- map ---------- */
 
 function drawLineups(s) {
   const list = lineupsOf(S.map, nadeType);
   const sel = selLine && list.find((q) => q.id === selLine);
-  const draft = placing && placing.rec.m === S.map ? placing.rec : null;
-  ctx.globalAlpha = sel || draft ? 0.55 : 1;
-  for (const q of list) if (q !== sel && !(draft && q.id === draft.id)) stamp(q.k, q.t[0], q.t[1], 5, s);
+  ctx.globalAlpha = sel ? 0.55 : 1;
+  for (const q of list) if (q !== sel) stamp(q.k, q.t[0], q.t[1], 5, s);
   ctx.globalAlpha = 1;
-  const focus = draft || sel;
-  if (!focus) return;
-  if (focus.f && focus.t) {
-    const [x1, y1] = focus.f, [x2, y2] = focus.t;
+  if (!sel) return;
+  if (sel.f) {
+    const [x1, y1] = sel.f, [x2, y2] = sel.t;
     ctx.save();
     ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
     ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke();
     ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke();
     ctx.restore();
-    const r = focus.k === 'smoke' ? 38 : focus.k === 'molly' ? 30 : 24;
+    const r = sel.k === 'smoke' ? 38 : sel.k === 'molly' ? 30 : 24;
     const d = Math.hypot(x2 - x1, y2 - y1) || 1;
-    const ex = x2 - (x2 - x1) / d * (r + 4), ey = y2 - (y2 - y1) / d * (r + 4);
-    arrowHead(x1, y1, ex, ey, 22); ctx.fillStyle = '#f4f1e8'; ctx.fill();
+    arrowHead(x1, y1, x2 - (x2 - x1) / d * (r + 4), y2 - (y2 - y1) / d * (r + 4), 22);
+    ctx.fillStyle = '#f4f1e8'; ctx.fill();
   }
-  if (focus.t) {
-    stamp(focus.k, focus.t[0], focus.t[1], 5, s);
-    const r = (focus.k === 'smoke' ? 38 : focus.k === 'molly' ? 30 : 26) + 9;
-    ctx.save(); ctx.setLineDash([6, 6]);
-    ctx.beginPath(); ctx.arc(focus.t[0], focus.t[1], r, 0, 7);
-    ctx.strokeStyle = '#e3a53a'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
-  }
-  if (focus.f) {
-    const [x, y] = focus.f;
-    ctx.beginPath(); ctx.arc(x, y, 14, 0, 7);
-    ctx.fillStyle = '#e3a53a'; ctx.fill();
+  stamp(sel.k, sel.t[0], sel.t[1], 5, s);
+  const rr = (sel.k === 'smoke' ? 38 : sel.k === 'molly' ? 30 : 26) + 9;
+  ctx.save(); ctx.setLineDash([6, 6]);
+  ctx.beginPath(); ctx.arc(sel.t[0], sel.t[1], rr, 0, 7);
+  ctx.strokeStyle = '#e3a53a'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  if (sel.f) {
+    const [x, y] = sel.f;
+    ctx.beginPath(); ctx.arc(x, y, 14, 0, 7); ctx.fillStyle = '#e3a53a'; ctx.fill();
     ctx.strokeStyle = '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
   }
 }
-
 function onMapTap(p) {
-  if (placing) { placeAt(p); return; }
   const k = size / 1000 * view.z, pad = 14 / k;
   let best = null, bd = Infinity;
   for (const q of lineupsOf(S.map, nadeType)) {
@@ -1558,58 +1534,15 @@ function onMapTap(p) {
 
 function setMode(m) {
   if (mode === m) return;
-  mode = m; selLine = null; stopPlacing(true);
+  mode = m; selLine = null;
   if (cur) { cur = null; emitCancel(); }
   $('tools').classList.toggle('nades', m === 'nades');
   $('hint').textContent = m === 'nades'
     ? 'Выбери тип гранаты и нажми на точку на карте: откроется картинка, откуда и как кидать. Двумя пальцами карту можно приблизить.'
     : 'Пунктир и номера: готовая тактика. Сплошные линии: то, что нарисовала команда. Цвета 1–5 совпадают с номерами игроков. Двумя пальцами карту можно приблизить и сдвинуть.';
+  if (m === 'nades') loadCatalog(false);
   renderPlays(); invalidate();
 }
-
-function startPlacing(existing) {
-  closeSheet();
-  placing = existing
-    ? { step: 't', isNew: false, rec: { ...existing, t: null, f: null, img: [...(existing.img || [])] }, prev: existing }
-    : { step: 't', isNew: true, rec: { id: newId(), m: S.map, k: nadeType, t: null, f: null, n: '', img: [] } };
-  renderPlace(); invalidate();
-}
-function renderPlace() {
-  const bar = $('placeBar');
-  bar.hidden = !placing;
-  if (!placing) return;
-  const one = NADE[placing.rec.k].one.toLowerCase();
-  const b = document.createElement('b');
-  b.textContent = placing.step === 't' ? '1/2' : '2/2';
-  const p = $('placeText');
-  p.textContent = '';
-  p.appendChild(b);
-  p.appendChild(document.createTextNode(placing.step === 't'
-    ? 'Нажми на карте, куда падает ' + one + '.'
-    : 'Нажми, откуда кидать: где стоит игрок.'));
-  $('placeSkip').hidden = placing.step !== 'f';
-}
-function placeAt(p) {
-  if (!placing) return;
-  if (placing.step === 't') { placing.rec.t = p; placing.step = 'f'; renderPlace(); invalidate(); return; }
-  placing.rec.f = p; finishPlacing();
-}
-function finishPlacing() {
-  const pl = placing;
-  placing = null; renderPlace();
-  const r = pl.rec;
-  if (pl.isNew) r.n = NADE[r.k].one + ' ' + (lineupsOf(r.m, r.k).length + 1);
-  saveLine(r);
-  selLine = r.id;
-  openLine(r.id);
-}
-function stopPlacing(quiet) {
-  if (!placing) return;
-  placing = null; renderPlace();
-  if (!quiet) invalidate();
-}
-$('placeSkip').addEventListener('click', () => { if (placing && placing.step === 'f') { placing.rec.f = null; finishPlacing(); } });
-$('placeCancel').addEventListener('click', () => stopPlacing(false));
 
 /* ---------- the lineup card ---------- */
 
@@ -1619,27 +1552,21 @@ function openLine(id) {
   $('nadeVeil').hidden = false;
   $('nadeClose').focus({ preventScroll: true });
 }
-function closeSheet() {
-  $('nadeVeil').hidden = true;
-  $('lightbox').hidden = true;
+function closeSheet() { $('nadeVeil').hidden = true; $('lightbox').hidden = true; }
+function fmtDay(d) {
+  try { return new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return d; }
 }
 let shotSeq = 0;
 function renderSheet() {
   const r = selLine && lineById(selLine);
   if (!r) { closeSheet(); return; }
-  const canEdit = !readOnly;
-  const canUpload = canEdit && !!assets;
   const kind = $('nadeKind');
   kind.textContent = '';
   const dot = document.createElement('i'); dot.style.background = NADE[r.k].col;
   kind.appendChild(dot); kind.appendChild(document.createTextNode(NADE[r.k].one));
-  $('nadeTitle').textContent = r.n;
-  $('nadeTitle').hidden = canEdit;
-  const name = $('nadeName');
-  name.hidden = !canEdit;
-  if (document.activeElement !== name) name.value = r.n;
+  $('nadeTitle').textContent = r.n; $('nadeTitle').hidden = false; $('nadeName').hidden = true;
 
-  const imgs = r.img || [];
+  const imgs = r.img;
   if (shotIdx >= imgs.length) shotIdx = Math.max(0, imgs.length - 1);
   const shot = $('nadeShot');
   shot.textContent = '';
@@ -1647,80 +1574,52 @@ function renderSheet() {
   if (imgs.length) {
     const wait = el('div', 'empty', 'Загружаю картинку…');
     shot.appendChild(wait);
-    imageUrl(imgs[shotIdx]).then((url) => {
-      if (seq !== shotSeq) return;
-      const img = new Image();
-      img.alt = r.n;
-      img.onload = () => { if (seq === shotSeq) { shot.textContent = ''; shot.appendChild(img); } };
-      img.onerror = () => { if (seq === shotSeq) wait.textContent = 'Картинка не открылась. Попробуй ещё раз позже.'; };
-      img.addEventListener('click', () => { $('lightImg').src = img.src; $('lightImg').alt = r.n; $('lightbox').hidden = false; });
-      img.src = url;
-    }, () => { if (seq === shotSeq) wait.textContent = 'Картинка не открылась. Попробуй ещё раз позже.'; });
+    const img = new Image();
+    img.alt = r.n + ', картинка ' + (shotIdx + 1);
+    img.onload = () => { if (seq === shotSeq) { shot.textContent = ''; shot.appendChild(img); } };
+    img.onerror = () => { if (seq === shotSeq) wait.textContent = 'Картинка не открылась. Проверь интернет и попробуй ещё раз.'; };
+    img.addEventListener('click', () => { $('lightImg').src = img.src; $('lightImg').alt = img.alt; $('lightbox').hidden = false; });
+    img.src = imgUrlOf(imgs[shotIdx]);
+    if (imgs[shotIdx + 1]) { const pre = new Image(); pre.src = imgUrlOf(imgs[shotIdx + 1]); }
   } else {
-    const empty = el('div', 'empty');
-    empty.appendChild(el('span', '', 'Картинки пока нет.'));
-    empty.appendChild(el('span', '', canUpload
-      ? 'Загрузи скриншот: откуда встать и куда целиться.'
-      : 'Картинку добавит владелец доски.'));
-    shot.appendChild(empty);
+    shot.appendChild(el('div', 'empty', 'Картинок у этой раскидки пока нет.'));
   }
   $('nadeNav').hidden = imgs.length < 2;
   $('shotPos').textContent = imgs.length ? (shotIdx + 1) + ' из ' + imgs.length : '';
-  $('nadeMeta').textContent = r.f
-    ? 'На карте: оранжевая точка, откуда кидать, пунктир ведёт туда, куда падает граната.'
-    : 'Точка, откуда кидать, не отмечена. Её можно добавить кнопкой «Изменить точки».';
+
+  const meta = $('nadeMeta');
+  meta.textContent = '';
+  const line = (label, value) => { const p = el('span', 'mline'); p.appendChild(el('b', '', label + ': ')); p.appendChild(document.createTextNode(value)); meta.appendChild(p); };
+  line('Где', (r.site ? r.site + ' · ' : '') + 'сторона ' + r.side);
+  line('Бросок', r.throw);
+  if (r.note) line('Как', r.note);
+  line('Проверено', r.checked ? fmtDay(r.checked) : 'дата не указана');
+  if (!r.f) meta.appendChild(el('span', 'mline', 'Точка, откуда кидать, на карте не отмечена.'));
 
   const acts = $('nadeActs');
   acts.textContent = '';
-  if (canUpload && imgs.length < 8) {
-    const lab = el('label', 'btn file');
-    lab.appendChild(el('span', '', imgs.length ? 'Добавить картинку' : 'Загрузить картинку'));
-    const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'shotFile';
-    inp.addEventListener('change', () => { const files = [...inp.files]; inp.value = ''; addShots(r.id, files); });
-    lab.appendChild(inp);
-    acts.appendChild(lab);
+  if (r.video) {
+    const a = el('a', 'btn ghost', 'Видео на YouTube');
+    a.href = r.video; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    acts.appendChild(a);
   }
-  if (!canEdit) return;
-  acts.appendChild(confirmBtn('Изменить точки', 'ghost', null, () => startPlacing(r)));
-  if (imgs.length) {
-    acts.appendChild(confirmBtn('Удалить картинку', 'ghost', 'Точно удалить картинку?', () => {
-      const cur = lineById(r.id); if (!cur) return;
-      const gone = cur.img[shotIdx];
-      const img = cur.img.filter((_, i) => i !== shotIdx);
-      if (gone && assets && assets.delete) assets.delete(gone).catch(() => {});
-      saveLine({ ...cur, img });
-    }));
+  if (reportedSet().has(r.id)) {
+    const b = el('button', 'btn ghost', 'Ты отметил: не работает'); b.type = 'button'; b.disabled = true;
+    acts.appendChild(b);
+  } else {
+    acts.appendChild(confirmBtn('Не работает', 'ghost', 'Точно не работает? Нажми ещё раз', () => reportBroken(r.id)));
   }
-  acts.appendChild(confirmBtn('Удалить раскидку', 'ghost', 'Точно удалить у всех?', () => { closeSheet(); selLine = null; removeLine(r); }));
 }
 function confirmBtn(label, cls, ask, fn) {
   const b = el('button', 'btn ' + cls, label);
   b.type = 'button';
   let armed = false, timer = null;
   b.addEventListener('click', () => {
-    if (!ask || armed) { clearTimeout(timer); fn(); return; }
+    if (!ask || armed) { clearTimeout(timer); b.disabled = true; fn(); return; }
     armed = true; b.textContent = ask; b.classList.add('armed');
     timer = setTimeout(() => { armed = false; b.textContent = label; b.classList.remove('armed'); }, 4000);
   });
   return b;
-}
-async function addShots(id, files) {
-  if (!assets) { toast('Загружать картинки может владелец доски или редактор.'); return; }
-  const added = [];
-  for (const f of files.slice(0, 6)) {
-    const blob = await compressImage(f, 1600, 0.8);
-    if (!blob) { toast('Это не картинка. Нужен PNG или JPG.'); continue; }
-    toast('Загружаю картинку…');
-    try { const up = await assets.upload(blob); added.push(up.id); }
-    catch (e) { toast('Картинка не загрузилась. Попробуй картинку поменьше.'); }
-  }
-  const r = lineById(id);
-  if (!added.length || !r) return;
-  const img = [...(r.img || []), ...added].slice(0, 8);
-  shotIdx = Math.min((r.img || []).length, img.length - 1);
-  await saveLine({ ...r, img });
-  toast(added.length > 1 ? 'Картинки добавлены, их видит вся команда.' : 'Картинка добавлена, её видит вся команда.');
 }
 
 $('nadeClose').addEventListener('click', () => { closeSheet(); });
@@ -1728,12 +1627,6 @@ $('nadeVeil').addEventListener('click', (e) => { if (e.target === $('nadeVeil'))
 $('lightbox').addEventListener('click', () => { $('lightbox').hidden = true; });
 $('shotPrev').addEventListener('click', () => { const r = lineById(selLine); if (!r) return; shotIdx = (shotIdx - 1 + r.img.length) % r.img.length; renderSheet(); });
 $('shotNext').addEventListener('click', () => { const r = lineById(selLine); if (!r) return; shotIdx = (shotIdx + 1) % r.img.length; renderSheet(); });
-$('nadeName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-$('nadeName').addEventListener('change', (e) => {
-  const r = lineById(selLine);
-  const n = e.target.value.trim().slice(0, 60);
-  if (r && n && n !== r.n) saveLine({ ...r, n });
-});
 
 /* ================= UI ================= */
 
@@ -1777,6 +1670,7 @@ function renderSeg(box) {
 function renderNades(box) {
   const m = MAPS[S.map];
   box.appendChild(el('h2', '', 'Раскидки · ' + m.name));
+  if (S.map === 'custom') { box.appendChild(el('p', 'note', 'Для своей карты каталога раскидок нет.')); return; }
   const chips = el('div', 'chips');
   chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Граната');
   for (const [k, many] of NADES) {
@@ -1787,11 +1681,11 @@ function renderNades(box) {
     b.appendChild(i);
     b.appendChild(document.createTextNode(many));
     b.appendChild(el('small', '', String(lineupsOf(S.map, k).length)));
-    b.addEventListener('click', () => { nadeType = k; selLine = null; stopPlacing(true); renderPlays(); invalidate(); });
+    b.addEventListener('click', () => { nadeType = k; selLine = null; renderPlays(); invalidate(); });
     chips.appendChild(b);
   }
   box.appendChild(chips);
-  const list = lineupsOf(S.map, nadeType).sort((a, b) => a.n.localeCompare(b.n, 'ru'));
+  const list = lineupsOf(S.map, nadeType).sort((a, b) => (a.site + a.n).localeCompare(b.site + b.n, 'ru'));
   for (const q of list) {
     const b = el('button', 'play');
     b.type = 'button';
@@ -1799,20 +1693,18 @@ function renderNades(box) {
     const d = el('span', 'dot'); d.style.background = NADE[q.k].col;
     b.appendChild(d);
     b.appendChild(el('span', 'name', q.n));
-    b.appendChild(el('span', 'state', q.img.length ? 'фото: ' + q.img.length : 'без фото'));
+    b.appendChild(el('span', 'state', (q.site ? q.site + ' · ' : '') + q.side));
     b.addEventListener('click', () => openLine(q.id));
     box.appendChild(b);
   }
-  if (!list.length) box.appendChild(el('p', 'note', NADE[nadeType].many + ' на этой карте пока не отмечены.'));
-  if (!readOnly) {
-    const add = el('button', 'btn ghost', '+ Добавить: ' + NADE[nadeType].one.toLowerCase());
-    add.type = 'button';
-    add.addEventListener('click', () => startPlacing(null));
-    box.appendChild(add);
+  if (!list.length) {
+    box.appendChild(el('p', 'note', catState === 'loading' && !catalog.length ? 'Загружаю раскидки…'
+      : catState === 'error' && !catalog.length ? 'Не удалось загрузить раскидки. Проверь интернет.'
+      : NADE[nadeType].many + ' для этой карты скоро появятся.'));
+  } else {
+    box.appendChild(el('p', 'note', 'Нажми на точку на карте или в списке, чтобы открыть картинку.'));
   }
-  box.appendChild(el('p', 'note', list.length
-    ? 'Нажми на точку на карте или в списке, чтобы открыть картинку.'
-    : 'Отметь на карте, куда падает граната и откуда её кидать, потом загрузи картинку.'));
+  if (catState === 'error' && catalog.length) box.appendChild(el('p', 'note', 'Нет связи: показаны сохранённые раскидки.'));
 }
 
 function renderPlays() {
@@ -1930,7 +1822,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('lightbox').hidden) { $('lightbox').hidden = true; return; }
   if (!$('nadeVeil').hidden) { closeSheet(); return; }
-  if (placing) { stopPlacing(false); return; }
   $('veil').hidden = true;
 });
 $('bgFile').addEventListener('change', (e) => { pickBg(e.target.files[0]); e.target.value = ''; });
@@ -1960,7 +1851,7 @@ function start(saved) {
   });
   use('db').then((d) => { if (d) startDb(d); else setSync('local'); });
   use('room').then((r) => { if (r) startRoom(r); });
-  assetsP = use('assets').then((a) => { assets = a; renderPlays(); if (!$('nadeVeil').hidden) renderSheet(); return a; });
+  assetsP = use('assets').then((a) => { assets = a; renderPlays(); return a; });
 }
 
 const hot = window.claude && window.claude.hot;

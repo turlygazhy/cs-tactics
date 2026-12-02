@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>КС Тактики · Админка</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Tektur:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout idea: the same radar table as the app, with a work bench beside it:
+     list of lineups, then the editor for the one in hand. */
+  color-scheme: dark;
+  --bg: #0c1215;
+  --panel: #131c20;
+  --panel-2: #1a262b;
+  --line: #27363d;
+  --text: #e9ecea;
+  --muted: #8b9ba1;
+  --accent: #e3a53a;
+  --ct: #5aa7e6;
+  --ok: #3fc77a;
+  --danger: #f0524b;
+  --display: "Tektur", "Arial Narrow", "Segoe UI", sans-serif;
+  --body: "Golos Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--body); font-size: 15px; line-height: 1.45; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 12px 16px 40px; display: grid; gap: 12px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.brand { margin: 0; font-family: var(--display); font-weight: 700; font-size: 21px; letter-spacing: .06em; text-transform: uppercase; }
+.brand small { font-size: 13px; color: var(--accent); letter-spacing: .12em; margin-left: 8px; }
+.who { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--muted); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 9px 14px; border-radius: 8px; border: 1px solid var(--accent);
+  background: var(--accent); color: #14110a; font-weight: 600; font-size: 14px;
+}
+.btn.ghost { background: transparent; color: var(--text); border-color: var(--line); }
+.btn.small { padding: 6px 10px; font-size: 13px; }
+.btn.danger, .btn.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+.file { position: relative; overflow: hidden; }
+.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.auth { max-width: 380px; margin: 8vh auto 0; display: grid; gap: 12px; }
+.auth h2 { margin: 0; font-family: var(--display); font-size: 20px; letter-spacing: .03em; }
+.auth p { margin: 0; color: var(--muted); font-size: 14px; }
+label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.f input, .f select, .f textarea {
+  width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font-size: 14.5px;
+}
+.f textarea { min-height: 70px; resize: vertical; }
+.msg { font-size: 14px; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
+.msg.err { border-color: var(--danger); color: #ffb3ae; }
+.msg.ok { border-color: var(--ok); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.maps { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.maps button {
+  flex: none; font-family: var(--display); font-weight: 600; font-size: 14px; letter-spacing: .08em; text-transform: uppercase;
+  padding: 8px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--muted);
+}
+.maps button[aria-selected="true"] { color: #14110a; background: var(--accent); border-color: var(--accent); }
+.work { display: grid; gap: 14px; }
+@media (min-width: 960px) { .work { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; } }
+.board { display: grid; gap: 8px; min-width: 0; }
+.stage { position: relative; width: 100%; aspect-ratio: 1 / 1; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #0a0f12; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+.pick {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px;
+  border: 1px solid var(--accent); border-radius: 8px; background: rgba(227,165,58,.1); font-size: 14px;
+}
+.pick p { margin: 0; flex: 1 1 220px; }
+.hint { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+.side { display: grid; gap: 10px; min-width: 0; }
+.side h2 { margin: 0; font-family: var(--display); font-size: 15px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel-2); font-size: 13px;
+}
+.chip i { width: 10px; height: 10px; border-radius: 50%; }
+.chip small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] { border-color: var(--accent); background: rgba(227,165,58,.12); }
+.list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; padding-right: 2px; }
+.item {
+  width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 10px;
+  text-align: left; padding: 9px 11px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+}
+.item[aria-pressed="true"] { border-color: var(--accent); background: rgba(227,165,58,.1); }
+.item .dot { width: 11px; height: 11px; border-radius: 50%; grid-row: span 2; }
+.item .name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.item .meta { grid-column: 2 / 4; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.pill { font-size: 11px; font-weight: 600; letter-spacing: .04em; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.pill.pub { color: var(--ok); border-color: rgba(63,199,122,.45); }
+.pill.bad { color: #fff; background: var(--danger); border-color: var(--danger); }
+
+.editor { display: grid; gap: 12px; }
+.editor .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.editor .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.shot { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #070b0d; aspect-ratio: 16 / 10; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot .n { position: absolute; left: 6px; top: 5px; font-family: var(--display); font-size: 12px; background: rgba(0,0,0,.6); padding: 1px 6px; border-radius: 5px; }
+.shot .ops { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 3px; }
+.shot .ops button { width: 26px; height: 24px; padding: 0; border-radius: 6px; border: 0; background: rgba(0,0,0,.7); color: #fff; font-size: 13px; }
+.toggle { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--ok); }
+.sep { height: 1px; background: var(--line); }
+.dirty { color: var(--accent); font-size: 13px; }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; max-width: min(92vw, 440px);
+  background: #f1eee4; color: #171a1b; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1 class="brand">КС Тактики<small>админка</small></h1>
+    <div class="who" id="who" hidden><span id="whoEmail"></span><button class="btn ghost small" id="logout" type="button">Выйти</button></div>
+  </header>
+
+  <!-- sign in -->
+  <section class="card auth" id="auth" hidden>
+    <h2>Вход в админку</h2>
+    <p>Здесь добавляются раскидки в общий каталог. Игроки видят только опубликованные.</p>
+    <form id="authForm" class="auth" style="margin:0">
+      <label class="f">Почта<input id="email" type="email" autocomplete="username" required></label>
+      <label class="f">Пароль<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <div class="row">
+        <button class="btn" type="submit" id="signIn">Войти</button>
+        <button class="btn ghost" type="button" id="signUp">Создать аккаунт</button>
+      </div>
+    </form>
+    <div class="msg" id="authMsg" hidden></div>
+  </section>
+
+  <!-- signed in, but not an admin yet -->
+  <section class="card auth" id="noAdmin" hidden>
+    <h2>Аккаунт есть, прав пока нет</h2>
+    <p>Ты вошёл как <b id="naEmail"></b>. Прав администратора у этого аккаунта пока нет. Напиши Claude «готово», он выдаст права, потом обнови эту страницу.</p>
+    <button class="btn ghost" type="button" id="recheck">Проверить ещё раз</button>
+  </section>
+
+  <!-- the bench -->
+  <main id="app" hidden>
+    <nav class="maps" id="maps" role="tablist" aria-label="Карта"></nav>
+    <div class="work" style="margin-top:12px">
+      <section class="board">
+        <div class="stage" id="stage"><canvas id="cv" aria-label="Карта"></canvas></div>
+        <div class="pick" id="pick" hidden>
+          <p id="pickText"></p>
+          <button class="btn ghost small" type="button" id="pickCancel">Отмена</button>
+        </div>
+        <p class="hint">Колесо мыши или два пальца: приблизить. Перетаскивание: сдвинуть приближенную карту. Бледные точки: черновики, их игроки не видят.</p>
+      </section>
+
+      <aside class="side">
+        <div class="card side" id="listCard">
+          <h2 id="listTitle">Раскидки</h2>
+          <div class="chips" id="kinds"></div>
+          <div class="chips" id="status"></div>
+          <div class="list" id="list"></div>
+          <button class="btn" type="button" id="addBtn">+ Новая раскидка</button>
+        </div>
+
+        <div class="card editor" id="editor" hidden>
+          <div class="row" style="justify-content:space-between">
+            <button class="btn ghost small" type="button" id="back">← К списку</button>
+            <span class="dirty" id="dirty" hidden>Есть несохранённые изменения</span>
+          </div>
+          <label class="f">Название<input id="eName" maxlength="80"></label>
+          <div class="grid3">
+            <label class="f">Граната<select id="eKind"></select></label>
+            <label class="f">Где<select id="eSite"><option>A</option><option>B</option><option>Mid</option><option>Другое</option></select></label>
+            <label class="f">Сторона<select id="eSide"><option>T</option><option>CT</option></select></label>
+          </div>
+          <label class="f">Бросок<select id="eThrow"></select></label>
+          <div class="row">
+            <button class="btn ghost small" type="button" id="setLand">Где падает: указать</button>
+            <button class="btn ghost small" type="button" id="setStand">Где стоять: указать</button>
+            <button class="btn ghost small" type="button" id="clearStand">Убрать «где стоять»</button>
+          </div>
+          <div class="sep"></div>
+          <div class="row" style="justify-content:space-between">
+            <b>Картинки</b>
+            <label class="btn small file">Загрузить<input id="shotFile" type="file" accept="image/*" multiple></label>
+          </div>
+          <p class="hint" style="margin-top:-6px">Порядок: 1 — где встать, 2 — куда целиться, 3 — куда упало. Картинки сохраняются сразу.</p>
+          <div class="shots" id="shots"></div>
+          <div class="sep"></div>
+          <label class="f">Заметка (видят игроки)<textarea id="eNote" maxlength="500" placeholder="Например: присесть, целиться в угол антенны, бросать с прыжком"></textarea></label>
+          <label class="f">Видео YouTube (по желанию)<input id="eVideo" type="url" placeholder="https://youtu.be/…?t=42"></label>
+          <div class="grid2" style="align-items:end">
+            <label class="f">Проверено в игре<input id="eChecked" type="date"></label>
+            <button class="btn ghost" type="button" id="checkedToday">Проверено сегодня</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="ePub"> Опубликовано: видят все игроки</label>
+          <div class="row" id="reportsRow"></div>
+          <div class="sep"></div>
+          <div class="row" style="justify-content:space-between">
+            <button class="btn" type="button" id="save">Сохранить</button>
+            <button class="btn ghost" type="button" id="del">Удалить раскидку</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="supabase.js"></script>
+<script>
+(() => {
+'use strict';
+
+const SB_URL = 'https://rgnltduxzlppduxaptyv.supabase.co';
+const SB_KEY = 'sb_publishable_f3ImaoJWR0zNwkOxO5PPEQ_DJckZvH4';   // public key: what it may do is set by the database rules
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const BUCKET = 'lineups';
+
+const MAPS = {
+  mirage: { name: 'Mirage', img: 'maps/mirage.webp', lift: 0.3, h: 1000 },
+  dust2: { name: 'Dust II', img: 'maps/dust2.webp', lift: 0.3, h: 1000 },
+  inferno: { name: 'Inferno', img: 'maps/inferno.webp', lift: 0.35, h: 1000 },
+  nuke: { name: 'Nuke', img: 'maps/nuke.webp', lift: 0, h: 402 },
+  ancient: { name: 'Ancient', img: 'maps/ancient.webp', lift: 0.3, h: 1000 },
+  anubis: { name: 'Anubis', img: 'maps/anubis.webp', lift: 0, h: 1000 },
+  cache: { name: 'Cache', img: 'maps/cache.webp', lift: 0, h: 1000 }
+};
+const MAP_IDS = Object.keys(MAPS);
+const KINDS = [['smoke', 'Смоки', 'Смок', '#d6dce0'], ['molly', 'Молотовы', 'Молотов', '#f2884a'], ['flash', 'Флешки', 'Флешка', '#fff0a0'], ['he', 'HE', 'HE', '#94e27a']];
+const KIND = Object.fromEntries(KINDS.map((k) => [k[0], { many: k[1], one: k[2], col: k[3] }]));
+const THROWS = [
+  ['normal', 'Обычный бросок (ЛКМ)'], ['jump', 'С прыжком (jumpthrow)'], ['run_jump', 'Бег + прыжок'],
+  ['walk', 'На шаге (Shift)'], ['right', 'Под себя (ПКМ)'], ['both', 'Средний (ЛКМ + ПКМ)']
+];
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+let toastT = null;
+function toast(t) { const n = $('toast'); n.textContent = t; n.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { n.hidden = true; }, 3800); }
+const publicUrl = (path) => SB_URL + '/storage/v1/object/public/' + BUCKET + '/' + path.split('/').map(encodeURIComponent).join('/');
+
+/* ================= sign in ================= */
+
+function authMsg(text, kind) { const m = $('authMsg'); m.textContent = text; m.className = 'msg' + (kind ? ' ' + kind : ''); m.hidden = !text; }
+const RU_ERR = (e) => {
+  const m = String(e && e.message || e);
+  if (/invalid login/i.test(m)) return 'Неверная почта или пароль.';
+  if (/not confirmed/i.test(m)) return 'Почта ещё не подтверждена. Открой письмо от Supabase и нажми ссылку.';
+  if (/already registered/i.test(m)) return 'Такой аккаунт уже есть. Нажми «Войти».';
+  if (/signups not allowed|signup.*disabled/i.test(m)) return 'Регистрация закрыта. Войди в существующий аккаунт.';
+  if (/password/i.test(m)) return 'Пароль слишком простой: нужно не меньше 8 символов.';
+  if (/rate limit/i.test(m)) return 'Слишком много попыток. Подожди пару минут.';
+  return 'Не получилось: ' + m;
+};
+$('authForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  authMsg('Вхожу…');
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) authMsg(RU_ERR(error), 'err'); else authMsg('');
+});
+$('signUp').addEventListener('click', async () => {
+  const email = $('email').value.trim(), password = $('password').value;
+  if (!email || password.length < 8) { authMsg('Введи почту и пароль от 8 символов, потом нажми «Создать аккаунт».', 'err'); return; }
+  authMsg('Создаю аккаунт…');
+  const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+  if (error) { authMsg(RU_ERR(error), 'err'); return; }
+  if (data && data.session) authMsg('');
+  else authMsg('Готово. Тебе пришло письмо от Supabase: открой его и нажми ссылку подтверждения. Она вернёт тебя сюда.', 'ok');
+});
+$('logout').addEventListener('click', () => sb.auth.signOut());
+$('recheck').addEventListener('click', () => route());
+
+let routing = false;
+async function route() {
+  if (routing) return;
+  routing = true;
+  try {
+    const { data } = await sb.auth.getSession();
+    const s = data && data.session;
+    $('who').hidden = !s;
+    $('whoEmail').textContent = s ? s.user.email : '';
+    if (!s) { show('auth'); return; }
+    const { data: isAdmin, error } = await sb.rpc('is_admin');
+    if (error || !isAdmin) { $('naEmail').textContent = s.user.email; show('noAdmin'); return; }
+    show('app');
+    if (!started) startApp();
+  } finally { routing = false; }
+}
+function show(which) { for (const id of ['auth', 'noAdmin', 'app']) $(id).hidden = id !== which; if (which === 'app') resize(); }
+sb.auth.onAuthStateChange(() => { setTimeout(route, 0); });
+
+/* ================= data ================= */
+
+let rows = [];               // every lineup (admin sees drafts too)
+let reports = new Map();     // lineup id -> count
+let curMap = 'mirage', kindF = 'smoke', statusF = 'all';
+let sel = null;              // id in the editor
+let draft = null;            // editor copy of the selected row
+let dirty = false;
+let pick = null;             // 'land' | 'stand' | 'new'
+let started = false;
+
+async function loadAll() {
+  const [{ data: ls, error: e1 }, { data: rs, error: e2 }] = await Promise.all([
+    sb.from('lineups').select('*').order('created_at', { ascending: true }),
+    sb.from('reports').select('lineup_id')
+  ]);
+  if (e1) { toast('Не загрузились раскидки: ' + e1.message); return; }
+  rows = ls || [];
+  reports = new Map();
+  for (const r of rs || []) reports.set(r.lineup_id, (reports.get(r.lineup_id) || 0) + 1);
+  if (e2) toast('Не загрузились жалобы: ' + e2.message);
+  renderAll();
+}
+const rowById = (id) => rows.find((r) => r.id === id) || null;
+function visibleRows() {
+  return rows.filter((r) => r.map === curMap && r.kind === kindF && (
+    statusF === 'all' || (statusF === 'draft' && !r.published) || (statusF === 'pub' && r.published) || (statusF === 'bad' && reports.get(r.id))
+  ));
+}
+
+/* ================= list ================= */
+
+function renderMaps() {
+  const nav = $('maps'); nav.textContent = '';
+  for (const id of MAP_IDS) {
+    const n = rows.filter((r) => r.map === id).length;
+    const b = el('button', '', MAPS[id].name + (n ? ' · ' + n : ''));
+    b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === curMap));
+    b.addEventListener('click', () => { if (!confirmLeave()) return; curMap = id; closeEditor(); resetView(); renderAll(); });
+    nav.appendChild(b);
+  }
+}
+function renderList() {
+  $('listTitle').textContent = 'Раскидки · ' + MAPS[curMap].name;
+  const kinds = $('kinds'); kinds.textContent = '';
+  for (const [k, many] of KINDS) {
+    const b = el('button', 'chip'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(kindF === k));
+    const i = el('i'); i.style.background = KIND[k].col; b.appendChild(i);
+    b.appendChild(document.createTextNode(many));
+    b.appendChild(el('small', '', String(rows.filter((r) => r.map === curMap && r.kind === k).length)));
+    b.addEventListener('click', () => { kindF = k; renderAll(); });
+    kinds.appendChild(b);
+  }
+  const st = $('status'); st.textContent = '';
+  const inKind = rows.filter((r) => r.map === curMap && r.kind === kindF);
+  for (const [id, label, n] of [
+    ['all', 'Все', inKind.length], ['draft', 'Черновики', inKind.filter((r) => !r.published).length],
+    ['pub', 'Опубликованы', inKind.filter((r) => r.published).length], ['bad', 'С жалобами', inKind.filter((r) => reports.get(r.id)).length]
+  ]) {
+    const b = el('button', 'chip', label); b.type = 'button';
+    b.setAttribute('aria-pressed', String(statusF === id));
+    b.appendChild(el('small', '', String(n)));
+    b.addEventListener('click', () => { statusF = id; renderAll(); });
+    st.appendChild(b);
+  }
+  const list = $('list'); list.textContent = '';
+  const vis = visibleRows().sort((a, b) => (a.site + a.name).localeCompare(b.site + b.name, 'ru'));
+  for (const r of vis) {
+    const b = el('button', 'item'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(r.id === sel));
+    const d = el('span', 'dot'); d.style.background = KIND[r.kind].col; if (!r.published) d.style.opacity = '.45';
+    b.appendChild(d);
+    b.appendChild(el('span', 'name', r.name));
+    b.appendChild(el('span', 'pill' + (r.published ? ' pub' : ''), r.published ? 'опубликовано' : 'черновик'));
+    const meta = el('span', 'meta');
+    meta.appendChild(el('span', '', r.site + ' · ' + r.side));
+    meta.appendChild(el('span', '', (r.images || []).length ? 'фото: ' + r.images.length : 'без фото'));
+    meta.appendChild(el('span', '', r.checked_at ? 'проверено ' + fmtDate(r.checked_at) : 'не проверено'));
+    if (reports.get(r.id)) meta.appendChild(el('span', 'pill bad', 'не работает: ' + reports.get(r.id)));
+    b.appendChild(meta);
+    b.addEventListener('click', () => openEditor(r.id));
+    list.appendChild(b);
+  }
+  if (!vis.length) list.appendChild(el('p', 'hint', 'Здесь пока пусто. Нажми «+ Новая раскидка» и укажи на карте, куда она падает.'));
+  $('addBtn').textContent = '+ Новая раскидка: ' + KIND[kindF].one.toLowerCase();
+}
+function fmtDate(d) {
+  try { return new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return d; }
+}
+function renderAll() { renderMaps(); renderList(); if (sel) renderEditor(); requestDraw(); }
+
+/* ================= editor ================= */
+
+for (const [k, , one] of KINDS) $('eKind').appendChild(new Option(one, k));
+for (const [k, label] of THROWS) $('eThrow').appendChild(new Option(label, k));
+
+function openEditor(id) {
+  if (sel !== id && !confirmLeave()) return;
+  const r = rowById(id); if (!r) return;
+  sel = id; draft = JSON.parse(JSON.stringify(r)); setDirty(false);
+  $('listCard').hidden = true; $('editor').hidden = false;
+  renderEditor(true); requestDraw();
+}
+function closeEditor() { sel = null; draft = null; setDirty(false); setPick(null); $('editor').hidden = true; $('listCard').hidden = false; requestDraw(); }
+function confirmLeave() { return !dirty || leaveOk(); }
+let leaveArmed = 0;
+function leaveOk() {   // no blocking dialogs: the first attempt warns, a second one within 4 s leaves
+  if (Date.now() - leaveArmed < 4000) { leaveArmed = 0; return true; }
+  leaveArmed = Date.now(); toast('Есть несохранённые изменения. Нажми «Сохранить» или повтори действие, чтобы выйти без сохранения.');
+  return false;
+}
+function setDirty(v) { dirty = v; $('dirty').hidden = !v; }
+function renderEditor(fill) {
+  if (!draft) return;
+  if (fill) {
+    $('eName').value = draft.name; $('eKind').value = draft.kind; $('eSite').value = draft.site; $('eSide').value = draft.side;
+    $('eThrow').value = draft.throw_type; $('eNote').value = draft.note || ''; $('eVideo').value = draft.video_url || '';
+    $('eChecked').value = draft.checked_at || ''; $('ePub').checked = !!draft.published;
+  }
+  renderShots();
+  const rr = $('reportsRow'); rr.textContent = '';
+  const n = reports.get(draft.id) || 0;
+  rr.appendChild(el('span', n ? 'pill bad' : 'pill', n ? 'Игроки отметили «Не работает»: ' + n : 'Жалоб нет'));
+  if (n) {
+    const b = el('button', 'btn ghost small', 'Сбросить жалобы'); b.type = 'button';
+    b.addEventListener('click', clearReports); rr.appendChild(b);
+  }
+  $('clearStand').disabled = draft.stand_x == null;
+}
+for (const [id, key] of [['eName', 'name'], ['eKind', 'kind'], ['eSite', 'site'], ['eSide', 'side'], ['eThrow', 'throw_type'], ['eNote', 'note'], ['eVideo', 'video_url'], ['eChecked', 'checked_at']]) {
+  $(id).addEventListener('input', () => { if (!draft) return; draft[key] = $(id).value; setDirty(true); if (key === 'kind') requestDraw(); });
+}
+$('ePub').addEventListener('change', () => { if (!draft) return; draft.published = $('ePub').checked; setDirty(true); });
+$('checkedToday').addEventListener('click', () => {
+  if (!draft) return;
+  const d = new Date(); const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  draft.checked_at = iso; $('eChecked').value = iso; setDirty(true);
+});
+$('back').addEventListener('click', () => { if (confirmLeave()) closeEditor(); renderList(); });
+$('setLand').addEventListener('click', () => setPick('land'));
+$('setStand').addEventListener('click', () => setPick('stand'));
+$('clearStand').addEventListener('click', () => { if (!draft) return; draft.stand_x = null; draft.stand_y = null; setDirty(true); renderEditor(); requestDraw(); });
+$('addBtn').addEventListener('click', () => { if (!confirmLeave()) return; closeEditor(); setPick('new'); });
+$('pickCancel').addEventListener('click', () => setPick(null));
+
+function setPick(p) {
+  pick = p;
+  $('pick').hidden = !p;
+  if (p === 'new') $('pickText').textContent = 'Нажми на карте, куда падает ' + KIND[kindF].one.toLowerCase() + '. Раскидка создастся черновиком.';
+  if (p === 'land') $('pickText').textContent = 'Нажми на карте, куда падает граната.';
+  if (p === 'stand') $('pickText').textContent = 'Нажми на карте, где стоит игрок, когда кидает.';
+  requestDraw();
+}
+
+function cleanBody(d) {
+  const video = (d.video_url || '').trim();
+  return {
+    name: (d.name || '').trim().slice(0, 80) || KIND[d.kind].one,
+    kind: d.kind, site: d.site, side: d.side, throw_type: d.throw_type,
+    note: (d.note || '').trim() || null,
+    video_url: video || null,
+    checked_at: d.checked_at || null,
+    published: !!d.published,
+    land_x: d.land_x, land_y: d.land_y,
+    stand_x: d.stand_x == null ? null : d.stand_x, stand_y: d.stand_y == null ? null : d.stand_y
+  };
+}
+$('save').addEventListener('click', save);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && draft) { e.preventDefault(); save(); }
+  if (e.key === 'Escape' && pick) setPick(null);
+});
+async function save() {
+  if (!draft) return;
+  const body = cleanBody(draft);
+  if (body.video_url && !/^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(body.video_url)) { toast('Ссылка на видео должна вести на YouTube.'); return; }
+  if (body.published && !(draft.images || []).length) toast('Публикую без картинок: игроки увидят только точку на карте.');
+  $('save').disabled = true;
+  const { data, error } = await sb.from('lineups').update(body).eq('id', draft.id).select().single();
+  $('save').disabled = false;
+  if (error) { toast('Не сохранилось: ' + error.message); return; }
+  const i = rows.findIndex((r) => r.id === data.id); if (i >= 0) rows[i] = data;
+  draft = JSON.parse(JSON.stringify(data)); setDirty(false);
+  toast(data.published ? 'Сохранено. Игроки уже видят изменения.' : 'Сохранено как черновик.');
+  renderAll();
+}
+let delArmed = 0;
+$('del').addEventListener('click', async () => {
+  if (!draft) return;
+  if (Date.now() - delArmed > 4000) { delArmed = Date.now(); $('del').textContent = 'Точно удалить?'; $('del').classList.add('armed'); setTimeout(() => { $('del').textContent = 'Удалить раскидку'; $('del').classList.remove('armed'); }, 4000); return; }
+  delArmed = 0;
+  const r = draft;
+  const { error } = await sb.from('lineups').delete().eq('id', r.id);
+  if (error) { toast('Не удалилось: ' + error.message); return; }
+  if ((r.images || []).length) await sb.storage.from(BUCKET).remove(r.images);
+  rows = rows.filter((x) => x.id !== r.id);
+  closeEditor(); renderAll(); toast('Раскидка удалена.');
+});
+async function clearReports() {
+  if (!draft) return;
+  const { error } = await sb.from('reports').delete().eq('lineup_id', draft.id);
+  if (error) { toast('Не получилось: ' + error.message); return; }
+  reports.delete(draft.id); renderAll(); toast('Жалобы сброшены.');
+}
+
+/* ---------- pictures: saved right away, so files never hang without a lineup ---------- */
+
+function renderShots() {
+  const box = $('shots'); box.textContent = '';
+  const imgs = draft.images || [];
+  imgs.forEach((p, i) => {
+    const s = el('div', 'shot');
+    const img = el('img'); img.src = publicUrl(p); img.alt = 'Картинка ' + (i + 1); img.loading = 'lazy';
+    s.appendChild(img); s.appendChild(el('span', 'n', String(i + 1)));
+    const ops = el('div', 'ops');
+    const mk = (t, label, fn) => { const b = el('button', '', t); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.addEventListener('click', fn); ops.appendChild(b); };
+    if (i > 0) mk('←', 'Сдвинуть влево', () => moveShot(i, -1));
+    if (i < imgs.length - 1) mk('→', 'Сдвинуть вправо', () => moveShot(i, 1));
+    mk('✕', 'Удалить картинку', () => removeShot(i));
+    s.appendChild(ops); box.appendChild(s);
+  });
+  if (!imgs.length) box.appendChild(el('p', 'hint', 'Картинок пока нет.'));
+}
+async function saveImages(list) {
+  const { data, error } = await sb.from('lineups').update({ images: list }).eq('id', draft.id).select('images').single();
+  if (error) { toast('Не сохранились картинки: ' + error.message); return false; }
+  draft.images = data.images;
+  const r = rowById(draft.id); if (r) r.images = data.images;
+  renderShots(); renderList(); return true;
+}
+async function moveShot(i, d) { const a = [...draft.images]; [a[i], a[i + d]] = [a[i + d], a[i]]; await saveImages(a); }
+let rmArmed = -1, rmT = null;
+async function removeShot(i) {
+  if (rmArmed !== i) { rmArmed = i; toast('Нажми ✕ ещё раз, чтобы удалить картинку ' + (i + 1) + '.'); clearTimeout(rmT); rmT = setTimeout(() => { rmArmed = -1; }, 4000); return; }
+  rmArmed = -1;
+  const path = draft.images[i];
+  if (await saveImages(draft.images.filter((_, j) => j !== i))) await sb.storage.from(BUCKET).remove([path]);
+}
+async function compress(file) {
+  let bmp; try { bmp = await createImageBitmap(file); } catch (e) { return null; }
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+}
+$('shotFile').addEventListener('change', async (e) => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!draft || !files.length) return;
+  const added = [];
+  for (const [n, f] of files.slice(0, 8).entries()) {
+    toast('Загружаю ' + (n + 1) + ' из ' + Math.min(files.length, 8) + '…');
+    const blob = await compress(f);
+    if (!blob) { toast('Файл «' + f.name + '» не картинка.'); continue; }
+    const path = draft.map + '/' + draft.id + '/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + '.jpg';
+    const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+    if (error) { toast('Не загрузилась «' + f.name + '»: ' + error.message); continue; }
+    added.push(path);
+  }
+  if (added.length && await saveImages([...(draft.images || []), ...added])) toast(added.length === 1 ? 'Картинка добавлена.' : 'Добавлено картинок: ' + added.length + '.');
+});
+
+/* ================= map ================= */
+
+const cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage');
+let size = 0, dpr = 1, raf = 0;
+const view = { z: 1, x: 0, y: 0 };
+const mapH = () => MAPS[curMap].h;
+const imgs = {};
+function mapImg(m) {
+  let r = imgs[m.img];
+  if (!r) { r = imgs[m.img] = { img: new Image(), ok: false }; r.img.onload = () => { r.ok = true; requestDraw(); }; r.img.src = m.img; }
+  return r.ok ? r.img : null;
+}
+function requestDraw() { if (!raf) raf = requestAnimationFrame(draw); }
+function resize() {
+  const h = mapH();
+  stage.style.aspectRatio = '1000 / ' + h;
+  const w = stage.clientWidth; if (!w) return;
+  size = w; dpr = Math.min(window.devicePixelRatio || 1, 3);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(w * h / 1000 * dpr);
+  clampView(); requestDraw();
+}
+new ResizeObserver(resize).observe(stage);
+function clampView() {
+  const H = mapH();
+  view.z = Math.min(6, Math.max(1, view.z));
+  view.x = Math.min(Math.max(0, view.x), 1000 - 1000 / view.z);
+  view.y = Math.min(Math.max(0, view.y), H - H / view.z);
+}
+function resetView() { view.z = 1; view.x = 0; view.y = 0; resize(); }
+function toMap(cx, cy) { const b = cv.getBoundingClientRect(), k = 1000 / b.width / view.z; return [view.x + (cx - b.left) * k, view.y + (cy - b.top) * k]; }
+function zoomAround(cx, cy, z, anchor) {
+  const b = cv.getBoundingClientRect(), p = anchor || toMap(cx, cy);
+  view.z = Math.min(6, Math.max(1, z));
+  const k = 1000 / b.width / view.z; view.x = p[0] - (cx - b.left) * k; view.y = p[1] - (cy - b.top) * k;
+  clampView(); requestDraw();
+}
+function stamp(kind, x, y, alpha) {
+  ctx.globalAlpha = alpha;
+  if (kind === 'smoke') { ctx.beginPath(); ctx.arc(x, y, 38, 0, 7); ctx.fillStyle = 'rgba(214,220,224,.5)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5; ctx.stroke(); }
+  else if (kind === 'molly') { ctx.beginPath(); ctx.arc(x, y, 30, 0, 7); ctx.fillStyle = 'rgba(242,104,36,.5)'; ctx.fill(); ctx.strokeStyle = '#ff9a4d'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.fillStyle = '#ffd08a'; ctx.fill(); }
+  else if (kind === 'flash') {
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) { const r = i % 2 ? 9 : 23, a = i * Math.PI / 8; ctx[i ? 'lineTo' : 'moveTo'](x + r * Math.sin(a), y - r * Math.cos(a)); }
+    ctx.closePath(); ctx.fillStyle = '#fff3b0'; ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 2; ctx.stroke();
+  } else { ctx.beginPath(); ctx.arc(x, y, 26, 0, 7); ctx.fillStyle = 'rgba(120,196,92,.42)'; ctx.fill(); ctx.strokeStyle = '#94e27a'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fillStyle = '#2f4a26'; ctx.fill(); }
+  ctx.globalAlpha = 1;
+}
+const radius = (k) => (k === 'smoke' ? 38 : k === 'molly' ? 30 : 26);
+function draw() {
+  raf = 0; if (!size) return;
+  const k = size / 1000 * view.z, H = mapH(), m = MAPS[curMap];
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0a0f12'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(dpr * k, 0, 0, dpr * k, -view.x * dpr * k, -view.y * dpr * k);
+  const img = mapImg(m);
+  if (img) {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, 1000, H);
+    if (m.lift) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = m.lift; ctx.drawImage(img, 0, 0, 1000, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+  }
+  const focus = draft && draft.map === curMap ? draft : null;
+  for (const r of visibleRows()) if (!focus || r.id !== focus.id) stamp(r.kind, r.land_x, r.land_y, (r.published ? 1 : 0.45) * (focus ? 0.6 : 1));
+  if (!focus) return;
+  if (focus.stand_x != null) {
+    const x1 = focus.stand_x, y1 = focus.stand_y, x2 = focus.land_x, y2 = focus.land_y;
+    ctx.save(); ctx.setLineDash([10, 9]); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#f4f1e8'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  }
+  stamp(focus.kind, focus.land_x, focus.land_y, 1);
+  ctx.save(); ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.arc(focus.land_x, focus.land_y, radius(focus.kind) + 9, 0, 7);
+  ctx.strokeStyle = '#e3a53a'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  if (focus.stand_x != null) {
+    ctx.beginPath(); ctx.arc(focus.stand_x, focus.stand_y, 14, 0, 7); ctx.fillStyle = '#e3a53a'; ctx.fill();
+    ctx.strokeStyle = '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(focus.stand_x, focus.stand_y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
+  }
+}
+
+async function onTap(p) {
+  const x = Math.round(p[0] * 10) / 10, y = Math.round(p[1] * 10) / 10;
+  if (pick === 'land' && draft) { draft.land_x = x; draft.land_y = y; setDirty(true); setPick(null); renderEditor(); return; }
+  if (pick === 'stand' && draft) { draft.stand_x = x; draft.stand_y = y; setDirty(true); setPick(null); renderEditor(); return; }
+  if (pick === 'new') {
+    setPick(null);
+    const n = rows.filter((r) => r.map === curMap && r.kind === kindF).length + 1;
+    const { data, error } = await sb.from('lineups').insert({ map: curMap, kind: kindF, name: KIND[kindF].one + ' ' + n, land_x: x, land_y: y, site: 'A', side: 'T' }).select().single();
+    if (error) { toast('Не создалась: ' + error.message); return; }
+    rows.push(data); if (statusF === 'pub' || statusF === 'bad') statusF = 'all';
+    renderAll(); openEditor(data.id);
+    setPick('stand');
+    toast('Черновик создан. Теперь нажми, где стоять, или «Отмена», если не нужно.');
+    return;
+  }
+  const kk = size / 1000 * view.z, pad = 12 / kk;
+  let best = null, bd = Infinity;
+  for (const r of visibleRows()) { const d = Math.hypot(x - r.land_x, y - r.land_y); if (d < radius(r.kind) + pad && d < bd) { best = r; bd = d; } }
+  if (best) openEditor(best.id);
+}
+
+const fingers = new Map();
+let down = null, pinch = null, held = false;
+cv.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 2) {
+    held = true; down = null;
+    const [a, b] = [...fingers.values()], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: view.z, p: toMap(mid[0], mid[1]) };
+    return;
+  }
+  if (fingers.size === 1 && !held) down = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+});
+cv.addEventListener('pointermove', (e) => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch && fingers.size >= 2) { const [a, b] = [...fingers.values()]; zoomAround((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d, pinch.p); return; }
+  if (!down || down.id !== e.pointerId) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (!down.moved && Math.hypot(dx, dy) < 6) return;
+  down.moved = true;
+  if (view.z > 1.01) { const k = 1000 / cv.getBoundingClientRect().width / view.z; view.x = down.vx - dx * k; view.y = down.vy - dy * k; clampView(); requestDraw(); }
+});
+function up(e, cancel) {
+  const d = down;
+  fingers.delete(e.pointerId);
+  if (fingers.size < 2) pinch = null;
+  if (!fingers.size) held = false;
+  if (!d || d.id !== e.pointerId) return;
+  down = null;
+  if (!cancel && !d.moved) onTap(toMap(e.clientX, e.clientY));
+}
+cv.addEventListener('pointerup', (e) => up(e, false));
+cv.addEventListener('pointercancel', (e) => up(e, true));
+cv.addEventListener('wheel', (e) => { e.preventDefault(); zoomAround(e.clientX, e.clientY, view.z * Math.exp(-e.deltaY * (e.deltaMode ? 16 : 1) * 0.0015)); }, { passive: false });
+
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+function startApp() { started = true; resize(); loadAll(); }
+route();
+})();
+</script>
+</body>
+</html>
