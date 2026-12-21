@@ -1,14 +1,18 @@
 name: Supabase keep-alive
-# A free Supabase project pauses after a week without requests. Two light reads a week keep it awake.
+# A free Supabase project pauses when the database sees too little activity over a week.
+# Four small writes and reads a day keep it awake. Run it by hand from the Actions tab any time.
 on:
   schedule:
-    - cron: '17 6 * * 1,4'
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Read one published lineup
+      - name: Write the heartbeat and read the catalog
         run: |
-          curl -fsS "https://rgnltduxzlppduxaptyv.supabase.co/rest/v1/lineups?select=id&limit=1" \
-            -H "apikey: sb_publishable_f3ImaoJWR0zNwkOxO5PPEQ_DJckZvH4" > /dev/null
+          URL="https://rgnltduxzlppduxaptyv.supabase.co"
+          KEY="sb_publishable_f3ImaoJWR0zNwkOxO5PPEQ_DJckZvH4"
+          curl -fsS -X POST "$URL/rest/v1/rpc/keepalive" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'
+          echo
+          curl -fsS "$URL/rest/v1/lineups?select=id&limit=5" -H "apikey: $KEY" > /dev/null

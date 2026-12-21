@@ -141,3 +141,17 @@ select * from (values
 where not exists (select 1 from public.lineups);
 
 select (select count(*) from public.lineups) as lineups, (select count(*) from storage.buckets where id = 'lineups') as bucket;
+-- Пульс для бесплатного плана: маленькая запись в базу, чтобы Supabase видел активность и не усыплял проект.
+create table if not exists public.heartbeat (
+  id int primary key default 1 check (id = 1),
+  beat_at timestamptz not null default now()
+);
+alter table public.heartbeat enable row level security;
+insert into public.heartbeat (id) values (1) on conflict (id) do nothing;
+create or replace function public.keepalive() returns timestamptz
+language sql volatile security definer set search_path = public as $$
+  update public.heartbeat set beat_at = now() where id = 1 returning beat_at;
+$$;
+revoke all on function public.keepalive() from public;
+grant execute on function public.keepalive() to anon, authenticated;
+select public.keepalive() as beat_at;
