@@ -142,10 +142,22 @@ label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
       <label class="f">Пароль<input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
       <div class="row">
         <button class="btn" type="submit" id="signIn">Войти</button>
-        <button class="btn ghost" type="button" id="signUp">Создать аккаунт</button>
+        <button class="btn ghost" type="button" id="forgot">Забыли пароль?</button>
       </div>
     </form>
     <div class="msg" id="authMsg" hidden></div>
+  </section>
+
+  <!-- came from the password reset email -->
+  <section class="card auth" id="newPass" hidden>
+    <h2>Новый пароль</h2>
+    <p>Придумай новый пароль для админки, не короче 8 символов.</p>
+    <form id="newPassForm" class="auth" style="margin:0">
+      <label class="f">Новый пароль<input id="np1" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="f">Ещё раз<input id="np2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn" type="submit">Сохранить пароль</button>
+    </form>
+    <div class="msg" id="npMsg" hidden></div>
   </section>
 
   <!-- signed in, but not an admin yet -->
@@ -264,6 +276,7 @@ const RU_ERR = (e) => {
   if (/not confirmed/i.test(m)) return 'Почта ещё не подтверждена. Открой письмо от Supabase и нажми ссылку.';
   if (/already registered/i.test(m)) return 'Такой аккаунт уже есть. Нажми «Войти».';
   if (/signups not allowed|signup.*disabled/i.test(m)) return 'Регистрация закрыта. Войди в существующий аккаунт.';
+  if (/failed to fetch|network/i.test(m)) return 'Нет связи с базой. Проверь интернет. Если интернет есть, база, скорее всего, остановлена: её нужно включить в панели Supabase.';
   if (/password/i.test(m)) return 'Пароль слишком простой: нужно не меньше 8 символов.';
   if (/rate limit/i.test(m)) return 'Слишком много попыток. Подожди пару минут.';
   return 'Не получилось: ' + m;
@@ -274,14 +287,28 @@ $('authForm').addEventListener('submit', async (e) => {
   const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
   if (error) authMsg(RU_ERR(error), 'err'); else authMsg('');
 });
-$('signUp').addEventListener('click', async () => {
-  const email = $('email').value.trim(), password = $('password').value;
-  if (!email || password.length < 8) { authMsg('Введи почту и пароль от 8 символов, потом нажми «Создать аккаунт».', 'err'); return; }
-  authMsg('Создаю аккаунт…');
-  const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+$('forgot').addEventListener('click', async () => {
+  const email = $('email').value.trim();
+  if (!email) { authMsg('Введи почту в поле выше, потом нажми «Забыли пароль?».', 'err'); return; }
+  authMsg('Отправляю письмо…');
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
   if (error) { authMsg(RU_ERR(error), 'err'); return; }
-  if (data && data.session) authMsg('');
-  else authMsg('Готово. Тебе пришло письмо от Supabase: открой его и нажми ссылку подтверждения. Она вернёт тебя сюда.', 'ok');
+  authMsg('Если такой аккаунт есть, на почту пришло письмо от Supabase. Открой его и нажми ссылку: она вернёт тебя сюда, чтобы задать новый пароль. Проверь и «Спам».', 'ok');
+});
+let recovering = /type=recovery/.test(location.hash);
+$('newPassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const m = $('npMsg');
+  const show = (t, k) => { m.textContent = t; m.className = 'msg' + (k ? ' ' + k : ''); m.hidden = !t; };
+  if ($('np1').value !== $('np2').value) { show('Пароли не совпадают.', 'err'); return; }
+  show('Сохраняю…');
+  const { error } = await sb.auth.updateUser({ password: $('np1').value });
+  if (error) { show(RU_ERR(error), 'err'); return; }
+  recovering = false;
+  history.replaceState(null, '', location.pathname);
+  show('');
+  toast('Пароль сохранён.');
+  route();
 });
 $('logout').addEventListener('click', () => sb.auth.signOut());
 $('recheck').addEventListener('click', () => route());
@@ -296,14 +323,15 @@ async function route() {
     $('who').hidden = !s;
     $('whoEmail').textContent = s ? s.user.email : '';
     if (!s) { show('auth'); return; }
+    if (recovering) { show('newPass'); return; }
     const { data: isAdmin, error } = await sb.rpc('is_admin');
     if (error || !isAdmin) { $('naEmail').textContent = s.user.email; show('noAdmin'); return; }
     show('app');
     if (!started) startApp();
   } finally { routing = false; }
 }
-function show(which) { for (const id of ['auth', 'noAdmin', 'app']) $(id).hidden = id !== which; if (which === 'app') resize(); }
-sb.auth.onAuthStateChange(() => { setTimeout(route, 0); });
+function show(which) { for (const id of ['auth', 'newPass', 'noAdmin', 'app']) $(id).hidden = id !== which; if (which === 'app') resize(); }
+sb.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') recovering = true; setTimeout(route, 0); });
 
 /* ================= data ================= */
 
