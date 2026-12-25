@@ -196,11 +196,11 @@ label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
           </div>
           <label class="f">Название<input id="eName" maxlength="80"></label>
           <div class="grid3">
-            <label class="f">Граната<select id="eKind"></select></label>
+            <label class="f">Тип<select id="eKind"></select></label>
             <label class="f">Где<select id="eSite"><option>A</option><option>B</option><option>Mid</option><option>Другое</option></select></label>
             <label class="f">Сторона<select id="eSide"><option>T</option><option>CT</option></select></label>
           </div>
-          <label class="f">Бросок<select id="eThrow"></select></label>
+          <label class="f" id="throwRow">Бросок<select id="eThrow"></select></label>
           <div class="row">
             <button class="btn ghost small" type="button" id="setLand">Где падает: указать</button>
             <button class="btn ghost small" type="button" id="setStand">Где стоять: указать</button>
@@ -211,7 +211,7 @@ label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
             <b>Картинки</b>
             <label class="btn small file">Загрузить<input id="shotFile" type="file" accept="image/*" multiple></label>
           </div>
-          <p class="hint" style="margin-top:-6px">Порядок: 1 — где встать, 2 — куда целиться, 3 — куда упало. Картинки сохраняются сразу.</p>
+          <p class="hint" style="margin-top:-6px" id="shotHint">Порядок: 1 — где встать, 2 — куда целиться, 3 — куда упало. Картинки сохраняются сразу.</p>
           <div class="shots" id="shots"></div>
           <div class="sep"></div>
           <label class="f">Заметка (видят игроки)<textarea id="eNote" maxlength="500" placeholder="Например: присесть, целиться в угол антенны, бросать с прыжком"></textarea></label>
@@ -254,7 +254,7 @@ const MAPS = {
   cache: { name: 'Cache', img: 'maps/cache.webp', lift: 0, h: 1000 }
 };
 const MAP_IDS = Object.keys(MAPS);
-const KINDS = [['smoke', 'Смоки', 'Смок', '#d6dce0'], ['molly', 'Молотовы', 'Молотов', '#f2884a'], ['flash', 'Флешки', 'Флешка', '#fff0a0'], ['he', 'HE', 'HE', '#94e27a']];
+const KINDS = [['smoke', 'Смоки', 'Смок', '#d6dce0'], ['molly', 'Молотовы', 'Молотов', '#f2884a'], ['flash', 'Флешки', 'Флешка', '#fff0a0'], ['he', 'HE', 'HE', '#94e27a'], ['boost', 'Подсадки', 'Подсадка', '#7cc4ff']];
 const KIND = Object.fromEntries(KINDS.map((k) => [k[0], { many: k[1], one: k[2], col: k[3] }]));
 const THROWS = [
   ['normal', 'Обычный бросок (ЛКМ)'], ['jump', 'С прыжком (jumpthrow)'], ['run_jump', 'Бег + прыжок'],
@@ -419,7 +419,7 @@ function renderList() {
     list.appendChild(b);
   }
   if (!vis.length) list.appendChild(el('p', 'hint', 'Здесь пока пусто. Нажми «+ Новая раскидка» и укажи на карте, куда она падает.'));
-  $('addBtn').textContent = '+ Новая раскидка: ' + KIND[kindF].one.toLowerCase();
+  $('addBtn').textContent = kindF === 'boost' ? '+ Новая подсадка' : '+ Новая раскидка: ' + KIND[kindF].one.toLowerCase();
 }
 function fmtDate(d) {
   try { return new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return d; }
@@ -462,10 +462,17 @@ function renderEditor(fill) {
     const b = el('button', 'btn ghost small', 'Сбросить жалобы'); b.type = 'button';
     b.addEventListener('click', clearReports); rr.appendChild(b);
   }
+  // a boost is only a place on the map with pictures: no throw, no throw point
+  const boost = draft.kind === 'boost';
+  $('throwRow').hidden = boost; $('setStand').hidden = boost; $('clearStand').hidden = boost;
+  $('setLand').textContent = boost ? 'Место подсадки: указать' : 'Где падает: указать';
+  $('shotHint').textContent = boost
+    ? 'Порядок: 1 — как встать для подсадки, 2 — что видно сверху. Картинки сохраняются сразу.'
+    : 'Порядок: 1 — где встать, 2 — куда целиться, 3 — куда упало. Картинки сохраняются сразу.';
   $('clearStand').disabled = draft.stand_x == null;
 }
 for (const [id, key] of [['eName', 'name'], ['eKind', 'kind'], ['eSite', 'site'], ['eSide', 'side'], ['eThrow', 'throw_type'], ['eNote', 'note'], ['eVideo', 'video_url'], ['eChecked', 'checked_at']]) {
-  $(id).addEventListener('input', () => { if (!draft) return; draft[key] = $(id).value; setDirty(true); if (key === 'kind') requestDraw(); });
+  $(id).addEventListener('input', () => { if (!draft) return; draft[key] = $(id).value; setDirty(true); if (key === 'kind') { renderEditor(); requestDraw(); } });
 }
 $('ePub').addEventListener('change', () => { if (!draft) return; draft.published = $('ePub').checked; setDirty(true); });
 $('checkedToday').addEventListener('click', () => {
@@ -483,8 +490,10 @@ $('pickCancel').addEventListener('click', () => setPick(null));
 function setPick(p) {
   pick = p;
   $('pick').hidden = !p;
-  if (p === 'new') $('pickText').textContent = 'Нажми на карте, куда падает ' + KIND[kindF].one.toLowerCase() + '. Раскидка создастся черновиком.';
-  if (p === 'land') $('pickText').textContent = 'Нажми на карте, куда падает граната.';
+  if (p === 'new') $('pickText').textContent = kindF === 'boost'
+    ? 'Нажми на карте, где подсадка. Она создастся черновиком.'
+    : 'Нажми на карте, куда падает ' + KIND[kindF].one.toLowerCase() + '. Раскидка создастся черновиком.';
+  if (p === 'land') $('pickText').textContent = draft && draft.kind === 'boost' ? 'Нажми на карте, где подсадка.' : 'Нажми на карте, куда падает граната.';
   if (p === 'stand') $('pickText').textContent = 'Нажми на карте, где стоит игрок, когда кидает.';
   requestDraw();
 }
@@ -493,13 +502,13 @@ function cleanBody(d) {
   const video = (d.video_url || '').trim();
   return {
     name: (d.name || '').trim().slice(0, 80) || KIND[d.kind].one,
-    kind: d.kind, site: d.site, side: d.side, throw_type: d.throw_type,
+    kind: d.kind, site: d.site, side: d.side, throw_type: d.kind === 'boost' ? 'normal' : d.throw_type,
     note: (d.note || '').trim() || null,
     video_url: video || null,
     checked_at: d.checked_at || null,
     published: !!d.published,
     land_x: d.land_x, land_y: d.land_y,
-    stand_x: d.stand_x == null ? null : d.stand_x, stand_y: d.stand_y == null ? null : d.stand_y
+    stand_x: d.stand_x == null || d.kind === 'boost' ? null : d.stand_x, stand_y: d.stand_y == null || d.kind === 'boost' ? null : d.stand_y
   };
 }
 $('save').addEventListener('click', save);
@@ -640,6 +649,10 @@ function stamp(kind, x, y, alpha) {
     ctx.beginPath();
     for (let i = 0; i < 16; i++) { const r = i % 2 ? 9 : 23, a = i * Math.PI / 8; ctx[i ? 'lineTo' : 'moveTo'](x + r * Math.sin(a), y - r * Math.cos(a)); }
     ctx.closePath(); ctx.fillStyle = '#fff3b0'; ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 2; ctx.stroke();
+  } else if (kind === 'boost') {
+    ctx.beginPath(); ctx.arc(x, y, 24, 0, 7); ctx.fillStyle = 'rgba(70,150,220,.5)'; ctx.fill(); ctx.strokeStyle = '#7cc4ff'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 10, y + 2); ctx.lineTo(x, y - 8); ctx.lineTo(x + 10, y + 2); ctx.moveTo(x - 10, y + 11); ctx.lineTo(x, y + 1); ctx.lineTo(x + 10, y + 11);
+    ctx.strokeStyle = '#eaf6ff'; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
   } else { ctx.beginPath(); ctx.arc(x, y, 26, 0, 7); ctx.fillStyle = 'rgba(120,196,92,.42)'; ctx.fill(); ctx.strokeStyle = '#94e27a'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fillStyle = '#2f4a26'; ctx.fill(); }
   ctx.globalAlpha = 1;
 }
@@ -735,6 +748,7 @@ async function onTap(p) {
     if (error) { toast('Не создалась: ' + error.message); return; }
     rows.push(data); if (statusF === 'pub' || statusF === 'bad') statusF = 'all';
     renderAll(); openEditor(data.id);
+    if (kindF === 'boost') { toast('Подсадка создана черновиком. Дай ей название и загрузи картинки.'); return; }
     setPick('stand');
     toast(sn ? 'Совместил с местом «' + sn.name + '». Теперь нажми, откуда кидать.' : 'Черновик создан. Теперь нажми, где стоять, или «Отмена», если не нужно.');
     return;

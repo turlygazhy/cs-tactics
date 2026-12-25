@@ -155,3 +155,7 @@ $$;
 revoke all on function public.keepalive() from public;
 grant execute on function public.keepalive() to anon, authenticated;
 select public.keepalive() as beat_at;
+
+-- Подсадки: ещё один тип в каталоге (только место и картинки)
+alter table public.lineups drop constraint if exists lineups_kind_check;
+alter table public.lineups add constraint lineups_kind_check check (kind in ('smoke','molly','flash','he','boost'));

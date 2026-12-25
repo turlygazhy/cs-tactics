@@ -1189,6 +1189,14 @@ function stamp(k, x, y, c, s) {
     ctx.closePath();
     ctx.fillStyle = '#fff3b0'; ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 2; ctx.stroke();
+  } else if (k === 'boost') {     // a boost spot: blue disc with a double chevron up
+    ctx.beginPath(); ctx.arc(x, y, 24, 0, 7);
+    ctx.fillStyle = 'rgba(70,150,220,.5)'; ctx.fill();
+    ctx.strokeStyle = '#7cc4ff'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y + 2); ctx.lineTo(x, y - 8); ctx.lineTo(x + 10, y + 2);
+    ctx.moveTo(x - 10, y + 11); ctx.lineTo(x, y + 1); ctx.lineTo(x + 10, y + 11);
+    ctx.strokeStyle = '#eaf6ff'; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
   } else if (k === 'he') {
     ctx.beginPath(); ctx.arc(x, y, 26, 0, 7);
     ctx.fillStyle = 'rgba(120,196,92,.42)'; ctx.fill();
@@ -1411,7 +1419,8 @@ const NADES = [
   ['smoke', 'Смоки', 'Смок', '#d6dce0'],
   ['molly', 'Молотовы', 'Молотов', '#f2884a'],
   ['flash', 'Флешки', 'Флешка', '#fff0a0'],
-  ['he', 'HE', 'HE', '#94e27a']
+  ['he', 'HE', 'HE', '#94e27a'],
+  ['boost', 'Подсадки', 'Подсадка', '#7cc4ff']
 ];
 const NADE = Object.fromEntries(NADES.map((n) => [n[0], { many: n[1], one: n[2], col: n[3] }]));
 const THROW_TEXT = {
@@ -1569,7 +1578,7 @@ function selectGroup(c) {
     toast((c.items.length > 1 ? 'Сюда падают ' + ruCount(c.items.length, 'раскидка', 'раскидки', 'раскидок') + '. ' : '')
       + 'Нажми на оранжевую точку, откуда кидать.');
   } else {
-    toast('Точки, откуда кидать, не отмечены. Выбери раскидку в списке.');
+    toast(c.k === 'boost' ? 'Здесь несколько подсадок. Выбери в списке.' : 'Точки, откуда кидать, не отмечены. Выбери раскидку в списке.');
   }
 }
 function clearGroup() {
@@ -1609,7 +1618,7 @@ function setMode(m) {
   if (cur) { cur = null; emitCancel(); }
   $('tools').classList.toggle('nades', m === 'nades');
   $('hint').textContent = m === 'nades'
-    ? 'Выбери тип гранаты и нажми на точку на карте: откроется картинка, откуда и как кидать. Двумя пальцами карту можно приблизить.'
+    ? 'Выбери гранату или подсадки и нажми на место на карте: откроются картинки. Двумя пальцами карту можно приблизить.'
     : 'Пунктир и номера: готовая тактика. Сплошные линии: то, что нарисовала команда. Цвета 1–5 совпадают с номерами игроков. Двумя пальцами карту можно приблизить и сдвинуть.';
   if (m === 'nades') loadCatalog(false);
   renderPlays(); invalidate();
@@ -1658,7 +1667,7 @@ function renderSheet() {
     img.src = imgUrlOf(imgs[shotIdx]);
     if (imgs[shotIdx + 1]) { const pre = new Image(); pre.src = imgUrlOf(imgs[shotIdx + 1]); }
   } else {
-    shot.appendChild(el('div', 'empty', 'Картинок у этой раскидки пока нет.'));
+    shot.appendChild(el('div', 'empty', r.k === 'boost' ? 'Картинок у этой подсадки пока нет.' : 'Картинок у этой раскидки пока нет.'));
   }
   $('nadeNav').hidden = imgs.length < 2;
   $('shotPos').textContent = imgs.length ? (shotIdx + 1) + ' из ' + imgs.length : '';
@@ -1667,10 +1676,10 @@ function renderSheet() {
   meta.textContent = '';
   const line = (label, value) => { const p = el('span', 'mline'); p.appendChild(el('b', '', label + ': ')); p.appendChild(document.createTextNode(value)); meta.appendChild(p); };
   line('Где', (r.site ? r.site + ' · ' : '') + 'сторона ' + r.side);
-  line('Бросок', r.throw);
+  if (r.k !== 'boost') line('Бросок', r.throw);
   if (r.note) line('Как', r.note);
   line('Проверено', r.checked ? fmtDay(r.checked) : 'дата не указана');
-  if (!r.f) meta.appendChild(el('span', 'mline', 'Точка, откуда кидать, на карте не отмечена.'));
+  if (!r.f && r.k !== 'boost') meta.appendChild(el('span', 'mline', 'Точка, откуда кидать, на карте не отмечена.'));
 
   const acts = $('nadeActs');
   acts.textContent = '';
@@ -1790,7 +1799,9 @@ function renderNades(box) {
   } else {
     box.appendChild(el('p', 'note', g
       ? 'Нажми на оранжевую точку на карте, откуда кидать, или выбери вариант в списке.'
-      : 'Нажми на место на карте, куда падает граната: появятся точки, откуда её кидать. Двойное кольцо: туда ведёт несколько раскидок.'));
+      : nadeType === 'boost'
+        ? 'Нажми на подсадку на карте или в списке, чтобы открыть картинки. Двойное кольцо: в этом месте несколько подсадок.'
+        : 'Нажми на место на карте, куда падает граната: появятся точки, откуда её кидать. Двойное кольцо: туда ведёт несколько раскидок.'));
   }
   if (catState === 'error' && catalog.length) box.appendChild(el('p', 'note', 'Нет связи: показаны сохранённые раскидки.'));
 }
