@@ -121,6 +121,21 @@ label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
 .toggle { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .toggle input { width: 20px; height: 20px; accent-color: var(--ok); }
 .sep { height: 1px; background: var(--line); }
+.steps { display: grid; gap: 10px; }
+.step { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.step.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.step .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.step .head b { font-family: var(--display); letter-spacing: .06em; }
+.step .ops { display: flex; gap: 4px; }
+.step .ops button { width: 30px; height: 28px; padding: 0; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px; }
+.step .ops button:disabled { opacity: .35; }
+.step textarea { width: 100%; min-height: 64px; resize: vertical; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14.5px; }
+.step select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 14px; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; }
+.link { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; max-width: 100%; }
+.link i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.link span { min-width: 0; overflow-wrap: anywhere; }
+.link button { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--panel-2); color: var(--muted); font-size: 12px; flex: none; }
 .dirty { color: var(--accent); font-size: 13px; }
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; max-width: min(92vw, 440px);
   background: #f1eee4; color: #171a1b; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; box-shadow: 0 8px 30px rgba(0,0,0,.45); }
@@ -187,6 +202,35 @@ label.f { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
           <div class="chips" id="status"></div>
           <div class="list" id="list"></div>
           <button class="btn" type="button" id="addBtn">+ Новая раскидка</button>
+        </div>
+
+        <div class="card side" id="stratCard">
+          <h2 id="stratTitle">Стратегии</h2>
+          <div class="list" id="stratList"></div>
+          <button class="btn ghost" type="button" id="stratAdd">+ Новая стратегия</button>
+        </div>
+
+        <div class="card editor" id="stratEditor" hidden>
+          <div class="row" style="justify-content:space-between">
+            <button class="btn ghost small" type="button" id="sBack">← К списку</button>
+            <span class="dirty" id="sDirty" hidden>Есть несохранённые изменения</span>
+          </div>
+          <label class="f">Название стратегии<input id="sName" maxlength="80" placeholder="Например: Быстрый выход на A"></label>
+          <div class="grid2">
+            <label class="f">Где<select id="sSite"><option>A</option><option>B</option><option>Mid</option><option>Другое</option></select></label>
+            <label class="f">Сторона<select id="sSide"><option>T</option><option>CT</option></select></label>
+          </div>
+          <div class="sep"></div>
+          <b>Шаги</b>
+          <p class="hint" style="margin-top:-6px">Раскидку можно привязать к шагу из списка под ним или нажать на неё на карте: она добавится в выделенный шаг. Повторное нажатие убирает её.</p>
+          <div class="steps" id="steps"></div>
+          <button class="btn ghost" type="button" id="addStep">+ Шаг</button>
+          <div class="sep"></div>
+          <label class="toggle"><input type="checkbox" id="sPub"> Опубликовано: видят все игроки</label>
+          <div class="row" style="justify-content:space-between">
+            <button class="btn" type="button" id="sSave">Сохранить</button>
+            <button class="btn ghost" type="button" id="sDel">Удалить стратегию</button>
+          </div>
         </div>
 
         <div class="card editor" id="editor" hidden>
@@ -344,12 +388,16 @@ let dirty = false;
 let pick = null;             // 'land' | 'stand' | 'new'
 let group = null;            // ids of lineups landing in the chosen spot
 let started = false;
+let strats = [];             // every strategy (admin sees drafts too)
+let sdraft = null, sdirty = false, activeStep = 0;
 
 async function loadAll() {
-  const [{ data: ls, error: e1 }, { data: rs, error: e2 }] = await Promise.all([
+  const [{ data: ls, error: e1 }, { data: rs, error: e2 }, { data: ss, error: e3 }] = await Promise.all([
     sb.from('lineups').select('*').order('created_at', { ascending: true }),
-    sb.from('reports').select('lineup_id')
+    sb.from('reports').select('lineup_id'),
+    sb.from('strategies').select('*').order('created_at', { ascending: true })
   ]);
+  if (!e3) strats = ss || []; else toast('Не загрузились стратегии: ' + e3.message);
   if (e1) { toast('Не загрузились раскидки: ' + e1.message); return; }
   rows = ls || [];
   reports = new Map();
@@ -372,7 +420,7 @@ function renderMaps() {
     const n = rows.filter((r) => r.map === id).length;
     const b = el('button', '', MAPS[id].name + (n ? ' · ' + n : ''));
     b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === curMap));
-    b.addEventListener('click', () => { if (!confirmLeave()) return; curMap = id; group = null; closeEditor(); resetView(); renderAll(); });
+    b.addEventListener('click', () => { if (!confirmLeave()) return; curMap = id; group = null; closeStrat(); closeEditor(); resetView(); renderAll(); });
     nav.appendChild(b);
   }
 }
@@ -424,7 +472,7 @@ function renderList() {
 function fmtDate(d) {
   try { return new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return d; }
 }
-function renderAll() { renderMaps(); renderList(); if (sel) renderEditor(); requestDraw(); }
+function renderAll() { renderMaps(); renderList(); renderStratList(); if (sel) renderEditor(); requestDraw(); }
 
 /* ================= editor ================= */
 
@@ -435,11 +483,11 @@ function openEditor(id) {
   if (sel !== id && !confirmLeave()) return;
   const r = rowById(id); if (!r) return;
   sel = id; draft = JSON.parse(JSON.stringify(r)); setDirty(false);
-  $('listCard').hidden = true; $('editor').hidden = false;
+  $('listCard').hidden = true; $('stratCard').hidden = true; $('editor').hidden = false;
   renderEditor(true); requestDraw();
 }
-function closeEditor() { sel = null; draft = null; setDirty(false); setPick(null); $('editor').hidden = true; $('listCard').hidden = false; requestDraw(); }
-function confirmLeave() { return !dirty || leaveOk(); }
+function closeEditor() { sel = null; draft = null; setDirty(false); setPick(null); $('editor').hidden = true; if (!sdraft) { $('listCard').hidden = false; $('stratCard').hidden = false; } requestDraw(); }
+function confirmLeave() { return (!dirty && !sdirty) || leaveOk(); }
 let leaveArmed = 0;
 function leaveOk() {   // no blocking dialogs: the first attempt warns, a second one within 4 s leaves
   if (Date.now() - leaveArmed < 4000) { leaveArmed = 0; return true; }
@@ -496,6 +544,188 @@ function setPick(p) {
   if (p === 'land') $('pickText').textContent = draft && draft.kind === 'boost' ? 'Нажми на карте, где подсадка.' : 'Нажми на карте, куда падает граната.';
   if (p === 'stand') $('pickText').textContent = 'Нажми на карте, где стоит игрок, когда кидает.';
   requestDraw();
+}
+
+
+/* ================= strategies ================= */
+// A strategy is a list of steps: text plus links to lineups of the same map.
+
+const sel_ = (id) => strats.find((s) => s.id === id) || null;
+function stepsWord(n) { return n % 10 === 1 && n % 100 !== 11 ? 'шаг' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'шага' : 'шагов'; }
+function renderStratList() {
+  $('stratTitle').textContent = 'Стратегии · ' + MAPS[curMap].name;
+  const list = $('stratList'); list.textContent = '';
+  const vis = strats.filter((s) => s.map === curMap).sort((a, b) => (a.side + a.site + a.name).localeCompare(b.side + b.site + b.name, 'ru'));
+  for (const s of vis) {
+    const b = el('button', 'item'); b.type = 'button';
+    const d = el('span', 'dot'); d.style.background = s.side === 'CT' ? '#5d9cec' : '#e3a53a'; if (!s.published) d.style.opacity = '.45';
+    b.appendChild(d);
+    b.appendChild(el('span', 'name', s.name));
+    b.appendChild(el('span', 'pill' + (s.published ? ' pub' : ''), s.published ? 'опубликовано' : 'черновик'));
+    const meta = el('span', 'meta');
+    const n = (s.steps || []).length;
+    meta.appendChild(el('span', '', s.site + ' · ' + s.side));
+    meta.appendChild(el('span', '', n + ' ' + stepsWord(n)));
+    b.appendChild(meta);
+    b.addEventListener('click', () => openStrat(s.id));
+    list.appendChild(b);
+  }
+  if (!vis.length) list.appendChild(el('p', 'hint', 'Стратегий пока нет. Нажми «+ Новая стратегия» и опиши шаги.'));
+}
+function openStrat(id) {
+  if (!confirmLeave()) return;
+  const s = id ? sel_(id) : null;
+  if (id && !s) return;
+  closeEditor(); group = null; setPick(null);
+  sdraft = s ? JSON.parse(JSON.stringify(s)) : { id: null, map: curMap, side: 'T', site: 'A', name: '', steps: [{ text: '', lineups: [] }], published: false };
+  if (!Array.isArray(sdraft.steps) || !sdraft.steps.length) sdraft.steps = [{ text: '', lineups: [] }];
+  for (const st of sdraft.steps) { st.text = typeof st.text === 'string' ? st.text : ''; st.lineups = Array.isArray(st.lineups) ? st.lineups.filter((x) => typeof x === 'string') : []; }
+  activeStep = 0; setSDirty(!s);
+  $('sName').value = sdraft.name; $('sSite').value = sdraft.site; $('sSide').value = sdraft.side; $('sPub').checked = !!sdraft.published;
+  $('listCard').hidden = true; $('stratCard').hidden = true; $('editor').hidden = true; $('stratEditor').hidden = false;
+  sDisarmDel(); renderSteps(); requestDraw();
+  if (!s) $('sName').focus({ preventScroll: true });
+}
+function closeStrat() {
+  sdraft = null; setSDirty(false); $('stratEditor').hidden = true;
+  if (!sel) { $('listCard').hidden = false; $('stratCard').hidden = false; }
+  requestDraw();
+}
+function setSDirty(v) { sdirty = v; $('sDirty').hidden = !v; }
+function lineLabel(r) { return r.name + ' · ' + r.site + ' · ' + r.side + (r.published ? '' : ' · черновик'); }
+function renderSteps() {
+  const box = $('steps'); box.textContent = '';
+  if (!sdraft) return;
+  const mapRows = rows.filter((r) => r.map === curMap);
+  sdraft.steps.forEach((st, i) => {
+    const card = el('div', 'step' + (i === activeStep ? ' on' : ''));
+    card.addEventListener('pointerdown', () => { if (activeStep !== i) { activeStep = i; for (const [j, c] of [...box.children].entries()) c.classList.toggle('on', j === i); requestDraw(); } });
+    const head = el('div', 'head');
+    head.appendChild(el('b', '', 'Шаг ' + (i + 1)));
+    const ops = el('div', 'ops');
+    const op = (t, label, dis, fn) => { const b = el('button', '', t); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.disabled = dis; b.addEventListener('click', fn); ops.appendChild(b); };
+    op('↑', 'Поднять шаг', i === 0, () => moveStep(i, -1));
+    op('↓', 'Опустить шаг', i === sdraft.steps.length - 1, () => moveStep(i, 1));
+    op('✕', 'Удалить шаг', sdraft.steps.length < 2 && !st.text && !st.lineups.length, () => removeStep(i));
+    head.appendChild(ops); card.appendChild(head);
+    const ta = document.createElement('textarea');
+    ta.maxLength = 1000; ta.value = st.text;
+    ta.placeholder = i === 0 ? 'Например: Игрок 2 кидает смок в CT, игрок 3 молотов в угол' : 'Что делает команда на этом шаге';
+    ta.addEventListener('input', () => { st.text = ta.value; setSDirty(true); });
+    card.appendChild(ta);
+    const links = el('div', 'links');
+    for (const id of st.lineups) {
+      const r = rowById(id);
+      const c = el('span', 'link');
+      const dot = el('i'); dot.style.background = r ? KIND[r.kind].col : '#666'; c.appendChild(dot);
+      c.appendChild(el('span', '', r ? lineLabel(r) : 'раскидка удалена'));
+      const x = el('button', '', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Отвязать');
+      x.addEventListener('click', () => { st.lineups = st.lineups.filter((y) => y !== id); setSDirty(true); renderSteps(); requestDraw(); });
+      c.appendChild(x); links.appendChild(c);
+    }
+    if (st.lineups.length) card.appendChild(links);
+    const pickSel = document.createElement('select');
+    pickSel.appendChild(new Option(mapRows.length ? '+ Привязать раскидку…' : 'На этой карте пока нет раскидок', ''));
+    for (const [k, many] of KINDS) {
+      const rs = mapRows.filter((r) => r.kind === k && !st.lineups.includes(r.id)).sort((a, b) => (a.site + a.name).localeCompare(b.site + b.name, 'ru'));
+      if (!rs.length) continue;
+      const og = document.createElement('optgroup'); og.label = many;
+      for (const r of rs) og.appendChild(new Option(lineLabel(r), r.id));
+      pickSel.appendChild(og);
+    }
+    pickSel.disabled = !mapRows.length;
+    pickSel.addEventListener('change', () => { if (!pickSel.value) return; activeStep = i; st.lineups.push(pickSel.value); setSDirty(true); renderSteps(); requestDraw(); });
+    card.appendChild(pickSel);
+    box.appendChild(card);
+  });
+}
+function moveStep(i, d) { const a = sdraft.steps; [a[i], a[i + d]] = [a[i + d], a[i]]; if (activeStep === i) activeStep = i + d; else if (activeStep === i + d) activeStep = i; setSDirty(true); renderSteps(); requestDraw(); }
+function removeStep(i) {
+  sdraft.steps.splice(i, 1);
+  if (!sdraft.steps.length) sdraft.steps.push({ text: '', lineups: [] });
+  activeStep = Math.min(activeStep, sdraft.steps.length - 1); setSDirty(true); renderSteps(); requestDraw();
+}
+$('addStep').addEventListener('click', () => {
+  if (!sdraft) return;
+  if (sdraft.steps.length >= 30) { toast('Не больше 30 шагов.'); return; }
+  sdraft.steps.push({ text: '', lineups: [] }); activeStep = sdraft.steps.length - 1; setSDirty(true); renderSteps(); requestDraw();
+  const tas = $('steps').querySelectorAll('textarea'); if (tas.length) tas[tas.length - 1].focus();
+});
+for (const [id, key] of [['sName', 'name'], ['sSite', 'site'], ['sSide', 'side']]) $(id).addEventListener('input', () => { if (!sdraft) return; sdraft[key] = $(id).value; setSDirty(true); });
+$('sPub').addEventListener('change', () => { if (!sdraft) return; sdraft.published = $('sPub').checked; setSDirty(true); });
+$('stratAdd').addEventListener('click', () => openStrat(null));
+$('sBack').addEventListener('click', () => { if (confirmLeave()) closeStrat(); renderStratList(); });
+$('sSave').addEventListener('click', saveStrat);
+async function saveStrat() {
+  if (!sdraft) return;
+  const steps = sdraft.steps
+    .map((st) => ({ text: st.text.trim().slice(0, 1000), lineups: [...new Set(st.lineups)].filter((id) => rowById(id)).slice(0, 12) }))
+    .filter((st) => st.text || st.lineups.length);
+  const body = { map: sdraft.map, side: sdraft.side, site: sdraft.site, name: sdraft.name.trim().slice(0, 80) || 'Стратегия ' + (strats.filter((s) => s.map === sdraft.map).length + 1), steps, published: !!sdraft.published };
+  if (!steps.length && body.published) { toast('Добавь хотя бы один шаг, прежде чем публиковать.'); return; }
+  $('sSave').disabled = true;
+  const q = sdraft.id ? sb.from('strategies').update(body).eq('id', sdraft.id) : sb.from('strategies').insert(body);
+  const { data, error } = await q.select().single();
+  $('sSave').disabled = false;
+  if (error) { toast('Не сохранилось: ' + error.message); return; }
+  const i = strats.findIndex((s) => s.id === data.id);
+  if (i >= 0) strats[i] = data; else strats.push(data);
+  sdraft = JSON.parse(JSON.stringify(data));
+  if (!sdraft.steps.length) sdraft.steps = [{ text: '', lineups: [] }];
+  activeStep = Math.min(activeStep, sdraft.steps.length - 1);
+  $('sName').value = sdraft.name;
+  setSDirty(false); renderSteps(); renderStratList(); requestDraw();
+  toast(data.published ? 'Сохранено. Игроки увидят стратегию.' : 'Сохранено черновиком: игроки её не видят.');
+}
+let sDelArmed = null;
+function sDisarmDel() { clearTimeout(sDelArmed); sDelArmed = null; const b = $('sDel'); b.textContent = 'Удалить стратегию'; b.classList.remove('armed'); }
+$('sDel').addEventListener('click', async () => {
+  if (!sdraft) return;
+  if (!sDelArmed) { const b = $('sDel'); b.textContent = 'Точно удалить? Нажми ещё раз'; b.classList.add('armed'); sDelArmed = setTimeout(sDisarmDel, 4000); return; }
+  sDisarmDel();
+  if (sdraft.id) {
+    const { error } = await sb.from('strategies').delete().eq('id', sdraft.id);
+    if (error) { toast('Не удалилась: ' + error.message); return; }
+    strats = strats.filter((s) => s.id !== sdraft.id);
+  }
+  setSDirty(false); closeStrat(); renderStratList(); toast('Стратегия удалена.');
+});
+function stratLinked() {   // id -> first step number
+  const m = new Map();
+  if (sdraft) sdraft.steps.forEach((st, i) => { for (const id of st.lineups) if (!m.has(id)) m.set(id, i + 1); });
+  return m;
+}
+function badge(x, y, n, on) {
+  ctx.beginPath(); ctx.arc(x, y, 12, 0, 7);
+  ctx.fillStyle = on ? '#e3a53a' : '#f4f1e8'; ctx.fill();
+  ctx.strokeStyle = '#0c1215'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = '#0c1215'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n), x, y + 1);
+}
+function drawStrat() {
+  const linked = stratLinked(), act = new Set(sdraft.steps[activeStep] ? sdraft.steps[activeStep].lineups : []);
+  const mine = rows.filter((r) => r.map === curMap);
+  for (const r of mine) if (!linked.has(r.id)) stamp(r.kind, r.land_x, r.land_y, 0.3);
+  const on = mine.filter((r) => linked.has(r.id));
+  for (const r of on) if (r.stand_x != null) throwLine(r.stand_x, r.stand_y, r.land_x, r.land_y, act.has(r.id) || !act.size ? 1 : 0.45);
+  for (const r of on) stamp(r.kind, r.land_x, r.land_y, 1);
+  for (const r of on) if (r.stand_x != null) standDot(r.stand_x, r.stand_y, act.has(r.id), act.has(r.id) || !act.size ? 1 : 0.6);
+  for (const r of on) { const rr = radius(r.kind); badge(r.land_x + rr * 0.72, r.land_y - rr * 0.72, linked.get(r.id), act.has(r.id)); }
+}
+function stratTap(x, y) {
+  const kk = size / 1000 * view.z, pad = 12 / kk;
+  let hit = null, hd = Infinity;
+  for (const r of rows) {
+    if (r.map !== curMap) continue;
+    const d1 = Math.hypot(x - r.land_x, y - r.land_y);
+    if (d1 < radius(r.kind) + pad && d1 < hd) { hit = r; hd = d1; }
+    if (r.stand_x != null) { const d2 = Math.hypot(x - r.stand_x, y - r.stand_y); if (d2 < 16 + pad && d2 < hd) { hit = r; hd = d2; } }
+  }
+  if (!hit) return;
+  const st = sdraft.steps[activeStep]; if (!st) return;
+  if (st.lineups.includes(hit.id)) { st.lineups = st.lineups.filter((y2) => y2 !== hit.id); toast('Убрал «' + hit.name + '» из шага ' + (activeStep + 1) + '.'); }
+  else { st.lineups.push(hit.id); toast('Добавил «' + hit.name + '» в шаг ' + (activeStep + 1) + '.'); }
+  setSDirty(true); renderSteps(); requestDraw();
 }
 
 function cleanBody(d) {
@@ -702,6 +932,7 @@ function draw() {
     ctx.drawImage(img, 0, 0, 1000, H);
     if (m.lift) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = m.lift; ctx.drawImage(img, 0, 0, 1000, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
   }
+  if (sdraft) { drawStrat(); return; }
   const focus = draft && draft.map === curMap ? draft : null;
   const groups = groupsOf(visibleRows().map((r) => (focus && r.id === focus.id ? focus : r)));
   const g = group ? groups.find((c) => c.items.some((r) => group.has(r.id))) : focus ? groups.find((c) => c.items.some((r) => r.id === focus.id)) : null;
@@ -728,6 +959,7 @@ function draw() {
 
 async function onTap(p) {
   const x = Math.round(p[0] * 10) / 10, y = Math.round(p[1] * 10) / 10;
+  if (sdraft) { stratTap(x, y); return; }
   if (pick === 'land' && draft) {
     const sn = snapLanding(x, y, draft.kind, draft.id);
     draft.land_x = sn ? sn.x : x; draft.land_y = sn ? sn.y : y;

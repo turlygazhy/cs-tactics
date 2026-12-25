@@ -271,6 +271,23 @@ button:focus-visible, a:focus-visible, label:focus-within {
 .seg button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .grouphead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--t-side); }
+.subh { margin: 14px 0 2px; padding-top: 12px; border-top: 1px solid var(--line); }
+.strat-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: st; }
+.strat-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px 10px; counter-increment: st; }
+.strat-steps li::before {
+  content: counter(st); grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: #f4f1e8; color: #0c1215; font-weight: 700; font-size: 13.5px;
+}
+.strat-steps li.on::before { background: var(--t-side); }
+.strat-steps .txt { font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; align-self: center; }
+.strat-steps .lnks { display: flex; flex-wrap: wrap; gap: 6px; }
+.lnk {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px; max-width: 100%;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-size: 13.5px; text-align: left;
+}
+.lnk i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.lnk span { min-width: 0; overflow-wrap: anywhere; }
+.lnk[aria-pressed="true"] { border-color: var(--t-side); background: rgba(227,165,58,.12); }
 .btn.small { padding: 6px 10px; font-size: 13px; }
 .chip {
   display: inline-flex; align-items: center; gap: 7px;
@@ -869,7 +886,7 @@ function applyRemoteState(d) {
 }
 
 function onState(before) {
-  if (before !== S.map) { cur = null; selLine = null; selGroup = null; closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
+  if (before !== S.map) { cur = null; selLine = null; selGroup = null; selStrat = null; closeSheet(); subscribeStrokes(); view.z = 1; view.x = 0; view.y = 0; setStageShape(); resize(); }
   loadBg();
   renderMaps();
   renderPlays();
@@ -1431,6 +1448,7 @@ const THROW_TEXT = {
 let catalog = [], catState = 'idle', catAt = 0;
 let selLine = null, shotIdx = 0;
 let selGroup = null;     // ids of the lineups that land in the chosen spot
+let strategies = [], selStrat = null, stratStep = -1;   // strategies of the catalog; the one opened in the panel
 
 const num = (v) => (Number.isFinite(+v) && v !== null ? +v : null);
 function sanitizeCat(r) {
@@ -1448,6 +1466,24 @@ function sanitizeCat(r) {
   };
 }
 function setCatalog(list) { catalog = list.map(sanitizeCat).filter(Boolean); }
+const UUID = /^[0-9a-f-]{36}$/i;
+function sanitizeStrat(r) {
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !MAPS[r.map] || !Array.isArray(r.steps)) return null;
+  const steps = r.steps.slice(0, 30).map((st) => ({
+    text: st && typeof st.text === 'string' ? st.text.slice(0, 1000) : '',
+    lineups: st && Array.isArray(st.lineups) ? st.lineups.filter((id) => typeof id === 'string' && UUID.test(id)).slice(0, 12) : []
+  })).filter((st) => st.text || st.lineups.length);
+  return { id: r.id, m: r.map, n: String(r.name || 'Стратегия').slice(0, 80), site: String(r.site || ''), side: r.side === 'CT' ? 'CT' : 'T', steps };
+}
+function setStrategies(list) { strategies = list.map(sanitizeStrat).filter(Boolean); }
+try { const c = JSON.parse(localStorage.getItem('cst-strats') || 'null'); if (c && Array.isArray(c.rows)) setStrategies(c.rows); } catch (e) {}
+const stratById = (id) => strategies.find((x) => x.id === id) || null;
+const stratsOf = (m) => strategies.filter((x) => x.m === m).sort((a, b) => (a.side + a.site + a.n).localeCompare(b.side + b.site + b.n, 'ru'));
+function stratLines(st) {   // lineups of a strategy that players can see, each once, with the step it first appears in
+  const out = [], seen = new Set();
+  st.steps.forEach((step, i) => { for (const id of step.lineups) { const q = lineById(id); if (q && !seen.has(id)) { seen.add(id); out.push({ q, step: i }); } } });
+  return out;
+}
 try { const c = JSON.parse(localStorage.getItem('cst-catalog') || 'null'); if (c && Array.isArray(c.rows)) setCatalog(c.rows); } catch (e) {}
 
 async function loadCatalog(force) {
@@ -1461,6 +1497,15 @@ async function loadCatalog(force) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();
     setCatalog(Array.isArray(rows) ? rows : []);
+    try {   // strategies are extra: if they fail, the lineups still work
+      const r2 = await fetch(CAT_URL + '/rest/v1/strategies?select=id,map,site,side,name,steps&published=eq.true&order=name.asc&limit=500',
+        { headers: { apikey: CAT_KEY, Accept: 'application/json' } });
+      if (r2.ok) {
+        const ss = await r2.json();
+        setStrategies(Array.isArray(ss) ? ss : []);
+        try { localStorage.setItem('cst-strats', JSON.stringify({ at: Date.now(), rows: ss })); } catch (e) {}
+      }
+    } catch (e) {}
     catState = 'ok'; catAt = Date.now();
     try { localStorage.setItem('cst-catalog', JSON.stringify({ at: catAt, rows })); } catch (e) {}
   } catch (e) {
@@ -1468,6 +1513,7 @@ async function loadCatalog(force) {
   }
   if (selLine && !lineById(selLine)) { selLine = null; closeSheet(); }
   if (selGroup) { for (const id of [...selGroup]) if (!lineById(id)) selGroup.delete(id); if (!selGroup.size) selGroup = null; }
+  if (selStrat && !stratById(selStrat)) selStrat = null;
   if (mode === 'nades') renderPlays();
   if (!$('nadeVeil').hidden) renderSheet();
   invalidate();
@@ -1543,7 +1589,25 @@ function drawStand(x, y, strong, s) {
   ctx.strokeStyle = strong ? '#f4f1e8' : '#0c1215'; ctx.lineWidth = 3; ctx.stroke();
   ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fillStyle = '#0c1215'; ctx.fill();
 }
+function stepBadge(x, y, n, on, s) {
+  const r = Math.max(13, 8.5 / s);   // readable on a phone
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+  ctx.fillStyle = on ? '#e3a53a' : '#f4f1e8'; ctx.fill();
+  ctx.strokeStyle = '#0c1215'; ctx.lineWidth = Math.max(2.5, 1.5 / s); ctx.stroke();
+  ctx.fillStyle = '#0c1215'; ctx.font = '700 ' + Math.round(r * 1.2) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n), x, y + 1);
+}
+function drawStrat(st, s) {
+  const items = stratLines(st);
+  const hot = (it) => (selLine ? it.q.id === selLine : stratStep < 0 || st.steps[stratStep].lineups.includes(it.q.id));
+  for (const it of items) if (it.q.f) drawThrowLine(it.q.f, it.q.t, RAD(it.q.k), hot(it));
+  for (const it of items) { ctx.globalAlpha = hot(it) ? 1 : 0.45; stamp(it.q.k, it.q.t[0], it.q.t[1], 5, s); ctx.globalAlpha = 1; }
+  for (const it of items) if (it.q.f) drawStand(it.q.f[0], it.q.f[1], it.q.id === selLine, s);
+  for (const it of items) { const r = RAD(it.q.k); stepBadge(it.q.t[0] + r * 0.72, it.q.t[1] - r * 0.72, it.step + 1, hot(it) && (selLine || stratStep >= 0), s); }
+}
 function drawLineups(s) {
+  const st = selStrat && stratById(selStrat);
+  if (st) { drawStrat(st, s); return; }
   const groups = groupsOf(S.map, nadeType);
   const g = currentGroup(groups);
   ctx.globalAlpha = g ? 0.45 : 1;
@@ -1588,6 +1652,17 @@ function clearGroup() {
 }
 function onMapTap(p) {
   const k = size / 1000 * view.z, pad = 14 / k;
+  const st = selStrat && stratById(selStrat);
+  if (st) {
+    let best = null, bd = Infinity;
+    for (const { q } of stratLines(st)) {
+      const d1 = Math.hypot(p[0] - q.t[0], p[1] - q.t[1]);
+      if (d1 < RAD(q.k) + pad && d1 < bd) { best = q; bd = d1; }
+      if (q.f) { const d2 = Math.hypot(p[0] - q.f[0], p[1] - q.f[1]); if (d2 < Math.max(16, 10 / k) + pad && d2 < bd) { best = q; bd = d2; } }
+    }
+    if (best) openLine(best.id);
+    return;
+  }
   const groups = groupsOf(S.map, nadeType);
   const g = currentGroup(groups);
   if (g) {    // the stand points of the chosen spot come first
@@ -1614,7 +1689,7 @@ function onMapTap(p) {
 
 function setMode(m) {
   if (mode === m) return;
-  mode = m; selLine = null; selGroup = null;
+  mode = m; selLine = null; selGroup = null; selStrat = null;
   if (cur) { cur = null; emitCancel(); }
   $('tools').classList.toggle('nades', m === 'nades');
   $('hint').textContent = m === 'nades'
@@ -1628,6 +1703,7 @@ function setMode(m) {
 
 function openLine(id) {
   const q = lineById(id);
+  if (selStrat) { const st = stratById(selStrat); if (st && !(stratStep >= 0 && st.steps[stratStep] && st.steps[stratStep].lineups.includes(id))) stratStep = st.steps.findIndex((x) => x.lineups.includes(id)); }
   if (q) {
     const c = groupsOf(S.map, q.k).find((x) => x.items.some((y) => y.id === id));
     selGroup = new Set(c ? c.items.map((y) => y.id) : [id]);
@@ -1752,8 +1828,59 @@ function renderSeg(box) {
   box.appendChild(seg);
 }
 
+function openStrat(id) {
+  selStrat = id; stratStep = -1; selLine = null; selGroup = null;
+  renderPlays(); invalidate();
+  const b = $('plays'); if (b && b.scrollIntoView && window.innerWidth < 960) b.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+function closeStrat() { selStrat = null; stratStep = -1; selLine = null; selGroup = null; renderPlays(); invalidate(); }
+function renderStratView(box, st) {
+  const head = el('div', 'grouphead');
+  const back = el('button', 'btn ghost small', '← Все раскидки'); back.type = 'button';
+  back.addEventListener('click', closeStrat);
+  head.appendChild(back);
+  head.appendChild(el('span', '', (st.site ? st.site + ' · ' : '') + 'сторона ' + st.side));
+  box.appendChild(head);
+  box.appendChild(el('h2', '', st.n));
+  const ol = el('ol', 'strat-steps');
+  st.steps.forEach((step, i) => {
+    const li = el('li', i === stratStep ? 'on' : '');
+    li.appendChild(el('span', 'txt', step.text || ' '));
+    const lines = step.lineups.map(lineById).filter(Boolean);
+    if (lines.length) {
+      const lk = el('div', 'lnks');
+      for (const q of lines) {
+        const b = el('button', 'lnk'); b.type = 'button';
+        b.setAttribute('aria-pressed', String(q.id === selLine && i === stratStep));
+        const d = el('i'); d.style.background = NADE[q.k].col; b.appendChild(d);
+        b.appendChild(el('span', '', NADE[q.k].one + ': ' + q.n));
+        b.addEventListener('click', () => { stratStep = i; openLine(q.id); });
+        lk.appendChild(b);
+      }
+      li.appendChild(lk);
+    } else li.appendChild(el('span'));
+    li.addEventListener('click', (e) => { if (e.target.closest('.lnk')) return; stratStep = stratStep === i ? -1 : i; selLine = null; renderPlays(); invalidate(); });
+    ol.appendChild(li);
+  });
+  box.appendChild(ol);
+  box.appendChild(el('p', 'note', 'Цифры на карте: номер шага. Нажми на шаг, чтобы выделить его раскидки, или на раскидку, чтобы открыть картинки.'));
+}
+function renderStratList(box) {
+  const list = stratsOf(S.map);
+  box.appendChild(el('h2', 'subh', 'Стратегии · ' + MAPS[S.map].name));
+  for (const st of list) {
+    const b = el('button', 'play'); b.type = 'button';
+    const sd = el('span', 'side' + (st.side === 'CT' ? ' ct' : ''), st.side); b.appendChild(sd);
+    b.appendChild(el('span', 'name', st.n));
+    b.appendChild(el('span', 'state', (st.site ? st.site + ' · ' : '') + ruCount(st.steps.length, 'шаг', 'шага', 'шагов')));
+    b.addEventListener('click', () => openStrat(st.id));
+    box.appendChild(b);
+  }
+  if (!list.length) box.appendChild(el('p', 'note', 'Стратегии для этой карты скоро появятся.'));
+}
 function renderNades(box) {
   const m = MAPS[S.map];
+  if (S.map !== 'custom' && selStrat && stratById(selStrat)) { renderStratView(box, stratById(selStrat)); return; }
   box.appendChild(el('h2', '', 'Раскидки · ' + m.name));
   if (S.map === 'custom') { box.appendChild(el('p', 'note', 'Для своей карты каталога раскидок нет.')); return; }
   const chips = el('div', 'chips');
@@ -1804,6 +1931,7 @@ function renderNades(box) {
         : 'Нажми на место на карте, куда падает граната: появятся точки, откуда её кидать. Двойное кольцо: туда ведёт несколько раскидок.'));
   }
   if (catState === 'error' && catalog.length) box.appendChild(el('p', 'note', 'Нет связи: показаны сохранённые раскидки.'));
+  renderStratList(box);
 }
 
 function renderPlays() {

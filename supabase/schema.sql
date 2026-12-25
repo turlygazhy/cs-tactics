@@ -159,3 +159,30 @@ select public.keepalive() as beat_at;
 -- Подсадки: ещё один тип в каталоге (только место и картинки)
 alter table public.lineups drop constraint if exists lineups_kind_check;
 alter table public.lineups add constraint lineups_kind_check check (kind in ('smoke','molly','flash','he','boost'));
+-- Стратегии: шаги текстом со ссылками на раскидки. Читают все опубликованные, меняет только админ.
+create table if not exists public.strategies (
+  id uuid primary key default gen_random_uuid(),
+  map text not null check (map in ('mirage','dust2','inferno','nuke','ancient','anubis','cache')),
+  side text not null default 'T' check (side in ('T','CT')),
+  site text not null default 'A' check (site in ('A','B','Mid','Другое')),
+  name text not null check (char_length(name) between 1 and 80),
+  steps jsonb not null default '[]'::jsonb check (jsonb_typeof(steps) = 'array' and pg_column_size(steps) < 65536),
+  published boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists strategies_map_idx on public.strategies (map);
+alter table public.strategies enable row level security;
+drop policy if exists "read published strategies" on public.strategies;
+drop policy if exists "admin insert strategies" on public.strategies;
+drop policy if exists "admin update strategies" on public.strategies;
+drop policy if exists "admin delete strategies" on public.strategies;
+create policy "read published strategies" on public.strategies for select to anon, authenticated using (published or (select public.is_admin()));
+create policy "admin insert strategies" on public.strategies for insert to authenticated with check ((select public.is_admin()));
+create policy "admin update strategies" on public.strategies for update to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
+create policy "admin delete strategies" on public.strategies for delete to authenticated using ((select public.is_admin()));
+drop trigger if exists strategies_touch on public.strategies;
+create trigger strategies_touch before update on public.strategies for each row execute function public.touch_updated_at();
+grant select on public.strategies to anon, authenticated;
+grant insert, update, delete on public.strategies to authenticated;
+select count(*) as strategies from public.strategies;
